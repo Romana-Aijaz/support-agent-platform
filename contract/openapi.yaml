@@ -1,0 +1,1845 @@
+openapi: 3.1.0
+info:
+  title: Agent Seatbelt support platform API
+  version: 0.1.0
+  license: { name: Proprietary, identifier: LicenseRef-Proprietary }
+  description: |
+    Contract between the Next.js frontend and the API. The mock (MSW) follows it now;
+    the FastAPI backend must implement it later. Record every change in contract/CHANGES.md.
+
+    Rules that apply everywhere:
+
+    - **Money** is integer cents in fields ending `_cents`, always USD. Clients format it at render time.
+      Server-written summaries never contain formatted amounts.
+    - **Customer emails** are masked before they leave the server (`s•••@example.com`), including inside
+      message bodies, drafts, notes and log arguments. Staff and store support addresses are readable.
+    - **Payment tokens** never appear in any response, argument list or log export.
+    - **Untrusted text** (ticket subjects and bodies, customer names, log arguments, notes) is plain text.
+      Never render it as HTML.
+    - **Tenancy**: every route is scoped to the session's active agency. Approvers see assigned clients only.
+      Anything outside that scope is 404, never 403. A 403 means the role may not do the action.
+    - **Totals** cover the current calendar month in the agency timezone unless stated otherwise.
+      Agency totals are the sum of the client totals the caller can see.
+    - **Times** are ISO 8601 in UTC.
+servers:
+  - url: /api/v1
+security:
+  - sessionCookie: []
+tags:
+  - { name: auth, description: 'Session and sign-in' }
+  - { name: agencies, description: 'Agency overview and settings' }
+  - { name: clients, description: 'Client workspaces, mode, Stop agent and resume' }
+  - { name: connections, description: 'Store and email connections' }
+  - { name: policies, description: 'Rules and agent settings' }
+  - { name: tickets, description: 'Support inbox' }
+  - { name: runs, description: 'Agent runs and their events' }
+  - { name: logs, description: 'Tamper-evident activity log' }
+  - { name: approvals, description: 'Actions waiting for a person' }
+  - { name: reports, description: 'White-label monthly reports' }
+  - { name: audit, description: 'Changes made by people' }
+  - { name: team, description: 'Members and invites' }
+
+paths:
+  # ---------------------------------------------------------------- auth
+  /auth/login:
+    post:
+      operationId: login
+      tags: [auth]
+      summary: Sign in and set the session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Signed in. Sets an HttpOnly, Secure session cookie.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: End the session
+      responses:
+        '204': { description: 'Signed out' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/session:
+    get:
+      operationId: getSession
+      tags: [auth]
+      summary: Current user and active agency
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/agency:
+    put:
+      operationId: switchAgency
+      tags: [auth]
+      summary: Switch the active agency
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [agency_id]
+              properties:
+                agency_id: { $ref: '#/components/schemas/Id' }
+      responses:
+        '200':
+          description: The updated session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /auth/password-reset:
+    post:
+      operationId: requestPasswordReset
+      tags: [auth]
+      summary: Request a password reset link
+      description: Always answers 202, so it does not reveal whether an account exists.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202': { description: 'Accepted' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  # ---------------------------------------------------------------- agencies
+  /agencies:
+    get:
+      operationId: listAgencies
+      tags: [agencies]
+      summary: Agencies the user belongs to
+      responses:
+        '200':
+          description: Agencies
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Agency' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /agencies/{agency_id}:
+    parameters: [{ $ref: '#/components/parameters/AgencyId' }]
+    get:
+      operationId: getAgency
+      tags: [agencies]
+      summary: One agency
+      responses:
+        '200':
+          description: The agency
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Agency' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /agencies/{agency_id}/overview:
+    parameters: [{ $ref: '#/components/parameters/AgencyId' }]
+    get:
+      operationId: getAgencyOverview
+      tags: [agencies]
+      summary: Agency totals, attention list and daily ticket activity
+      responses:
+        '200':
+          description: The overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencyOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /agencies/{agency_id}/settings:
+    parameters: [{ $ref: '#/components/parameters/AgencyId' }]
+    get:
+      operationId: getAgencySettings
+      tags: [agencies]
+      summary: White-label branding and data retention (admin)
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencySettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      operationId: updateAgencySettings
+      tags: [agencies]
+      summary: Update settings (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgencySettingsUpdate' }
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencySettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /agencies/{agency_id}/settings/logo:
+    parameters: [{ $ref: '#/components/parameters/AgencyId' }]
+    put:
+      operationId: uploadAgencyLogo
+      tags: [agencies]
+      summary: Upload the report logo (admin)
+      description: PNG or JPEG, 1 MB at most. SVG is refused because it can carry scripts.
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, contentMediaType: image/png } }
+          image/jpeg: { schema: { type: string, contentMediaType: image/jpeg } }
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgencySettings' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  # ---------------------------------------------------------------- clients
+  /clients:
+    get:
+      operationId: listClients
+      tags: [clients]
+      summary: Client workspaces the user can see
+      responses:
+        '200':
+          description: Clients
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Client' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      operationId: createClient
+      tags: [clients]
+      summary: Add a client (admin)
+      description: New clients always start in Suggest only mode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, monthly_budget_cents]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 80 }
+                monthly_budget_cents: { $ref: '#/components/schemas/Cents' }
+      responses:
+        '201':
+          description: The new client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /clients/{client_id}:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    get:
+      operationId: getClient
+      tags: [clients]
+      summary: One client with its own totals
+      responses:
+        '200':
+          description: The client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /clients/{client_id}/overview:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    get:
+      operationId: getClientOverview
+      tags: [clients]
+      summary: Client totals, attention list and recent agent activity
+      responses:
+        '200':
+          description: The overview
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientOverview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /clients/{client_id}/mode:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    put:
+      operationId: setClientMode
+      tags: [clients]
+      summary: Change the execution mode (admin)
+      description: |
+        Order from strictest to loosest is `suggest_only`, `auto_with_approval`, `auto`.
+        A stricter mode applies at once. A looser mode needs `confirm: true`, otherwise 409 `confirmation_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [mode]
+              properties:
+                mode: { $ref: '#/components/schemas/Mode' }
+                confirm: { type: boolean, default: false }
+      responses:
+        '200':
+          description: The updated client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /clients/{client_id}/stop:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    post:
+      operationId: stopAgent
+      tags: [clients]
+      summary: Stop agent for this client (admin)
+      description: |
+        Stops every active run, marks its pending approvals `cancelled` (never `denied`), and refuses new
+        runs until resumed. Writes one `agent_stopped` audit event plus one `approval_cancelled` audit event
+        for each cancelled approval. Stopping a stopped client changes nothing and returns zero counts.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: What was stopped
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StopResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /clients/{client_id}/resume:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    post:
+      operationId: resumeAgent
+      tags: [clients]
+      summary: Resume the agent after Stop agent (admin)
+      description: Allows new runs again. Stopped runs and cancelled approvals are not restored.
+      responses:
+        '200':
+          description: The updated client
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /clients/{client_id}/delete-data:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    post:
+      operationId: deleteClientData
+      tags: [clients]
+      summary: Permanently delete a client's logs, tickets and settings (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm_name]
+              properties:
+                confirm_name: { type: string, description: 'Must equal the client name exactly.' }
+      responses:
+        '204': { description: 'Deleted. The audit event is kept.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  # ---------------------------------------------------------------- connections
+  /clients/{client_id}/connections:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    get:
+      operationId: listConnections
+      tags: [connections]
+      summary: Store and email connections
+      responses:
+        '200':
+          description: Connections
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Connection' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: createConnection
+      tags: [connections]
+      summary: Start connecting a store or inbox (admin)
+      description: New connections are always `read_only`. The user finishes at `authorization_url`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [provider, account]
+              properties:
+                provider: { $ref: '#/components/schemas/ConnectionProvider' }
+                account: { type: string, minLength: 1, description: 'Shop domain or support inbox address.' }
+      responses:
+        '201':
+          description: The pending connection
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [connection, authorization_url]
+                properties:
+                  connection: { $ref: '#/components/schemas/Connection' }
+                  authorization_url: { type: string, format: uri }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /connections/{connection_id}:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    delete:
+      operationId: deleteConnection
+      tags: [connections]
+      summary: Disconnect (admin)
+      responses:
+        '204': { description: 'Disconnected' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /connections/{connection_id}/test:
+    parameters: [{ $ref: '#/components/parameters/ConnectionId' }]
+    post:
+      operationId: testConnection
+      tags: [connections]
+      summary: Test a connection (admin)
+      responses:
+        '200':
+          description: The connection with a fresh status
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Connection' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- policies
+  /clients/{client_id}/policy:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    get:
+      operationId: getPolicy
+      tags: [policies]
+      summary: Rules and agent settings (approvers read only)
+      responses:
+        '200':
+          description: The policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Policy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      operationId: updatePolicy
+      tags: [policies]
+      summary: Replace the policy (admin)
+      description: The execution mode is not part of the policy. Change it with setClientMode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyInput' }
+      responses:
+        '200':
+          description: The saved policy
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Policy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /clients/{client_id}/policy/preview:
+    parameters: [{ $ref: '#/components/parameters/ClientId' }]
+    post:
+      operationId: previewPolicy
+      tags: [policies]
+      summary: Replay the last 7 full days of tool calls against a draft policy (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyInput' }
+      responses:
+        '200':
+          description: What the draft would have done
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyPreview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  # ---------------------------------------------------------------- tickets
+  /tickets:
+    get:
+      operationId: listTickets
+      tags: [tickets]
+      summary: Support inbox, newest first
+      parameters:
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/TicketStatus' } }
+        - { name: handled_by, in: query, schema: { $ref: '#/components/schemas/HandledBy' } }
+        - { $ref: '#/components/parameters/Search' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Tickets
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /tickets/{ticket_id}:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    get:
+      operationId: getTicket
+      tags: [tickets]
+      summary: Ticket with messages, draft, customer and order
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /tickets/{ticket_id}/draft/send:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      operationId: sendDraft
+      tags: [tickets]
+      summary: Send the agent's draft, optionally edited
+      description: |
+        Only for tickets with status `draft_ready`. The server addresses the customer by internal id.
+        409 `connection_read_only` when the email connection cannot send.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                body: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        '200':
+          description: The updated ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /tickets/{ticket_id}/draft/discard:
+    parameters: [{ $ref: '#/components/parameters/TicketId' }]
+    post:
+      operationId: discardDraft
+      tags: [tickets]
+      summary: Discard the draft and hand the ticket to a person
+      responses:
+        '200':
+          description: The updated ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  # ---------------------------------------------------------------- runs
+  /runs:
+    get:
+      operationId: listRuns
+      tags: [runs]
+      summary: Runs, newest first
+      parameters:
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - { name: ticket_id, in: query, schema: { $ref: '#/components/schemas/Id' } }
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RunStatus' } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Runs
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RunPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      operationId: createRun
+      tags: [runs]
+      summary: Queue an agent run for one ticket (admin)
+      description: |
+        409 `agent_stopped` while the client is stopped, `budget_reached` when the monthly budget is used up,
+        and `run_active` when the ticket already has an active run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [ticket_id]
+              properties:
+                ticket_id: { $ref: '#/components/schemas/Id' }
+      responses:
+        '201':
+          description: The queued run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /runs/{run_id}:
+    parameters: [{ $ref: '#/components/parameters/RunId' }]
+    get:
+      operationId: getRun
+      tags: [runs]
+      summary: One run. Poll every 2 seconds while it is active.
+      responses:
+        '200':
+          description: The run
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Run' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /runs/{run_id}/events:
+    parameters: [{ $ref: '#/components/parameters/RunId' }]
+    get:
+      operationId: listRunEvents
+      tags: [runs]
+      summary: The run's full log, oldest first
+      parameters:
+        - name: after_seq
+          in: query
+          description: Return only events after this sequence number, for polling.
+          schema: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/LogEvent' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- logs
+  /log-events:
+    get:
+      operationId: listLogEvents
+      tags: [logs]
+      summary: Activity log across runs, newest first
+      parameters:
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - { $ref: '#/components/parameters/RunFilter' }
+        - { $ref: '#/components/parameters/KindFilter' }
+        - { $ref: '#/components/parameters/OutcomeFilter' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogEventPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /log-events/export:
+    get:
+      operationId: exportLogEvents
+      tags: [logs]
+      summary: Download the filtered log as CSV or JSON
+      description: Masked exactly like the list. CSV cells that start with a formula character are quoted.
+      parameters:
+        - { name: format, in: query, required: true, schema: { type: string, enum: [csv, json] } }
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - { $ref: '#/components/parameters/RunFilter' }
+        - { $ref: '#/components/parameters/KindFilter' }
+        - { $ref: '#/components/parameters/OutcomeFilter' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+      responses:
+        '200':
+          description: The export
+          content:
+            text/csv: { schema: { type: string } }
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/LogEvent' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /log-integrity:
+    get:
+      operationId: getLogIntegrity
+      tags: [logs]
+      summary: Last integrity check result
+      parameters: [{ $ref: '#/components/parameters/ClientFilter' }]
+      responses:
+        '200':
+          description: Integrity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogIntegrity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /log-integrity/verify:
+    post:
+      operationId: verifyLogs
+      tags: [logs]
+      summary: Re-verify every run log against its saved checkpoint now
+      parameters: [{ $ref: '#/components/parameters/ClientFilter' }]
+      responses:
+        '200':
+          description: Fresh result
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LogIntegrity' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- approvals
+  /approvals:
+    get:
+      operationId: listApprovals
+      tags: [approvals]
+      summary: Approval requests, longest waiting first
+      parameters:
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - name: status
+          in: query
+          description: Repeat to match several, e.g. the Decided tab uses approved, denied and cancelled.
+          schema: { type: array, items: { $ref: '#/components/schemas/ApprovalStatus' } }
+        - { name: type, in: query, schema: { $ref: '#/components/schemas/ApprovalType' } }
+        - { $ref: '#/components/parameters/Search' }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Approvals
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /approvals/bulk-deny:
+    post:
+      operationId: bulkDenyApprovals
+      tags: [approvals]
+      summary: Deny several pending requests
+      description: There is no bulk approve. Requests that are no longer pending are skipped and reported.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [approval_ids]
+              properties:
+                approval_ids: { type: array, minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/Id' } }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: What happened to each id
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [denied_ids, skipped_ids]
+                properties:
+                  denied_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+                  skipped_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /approvals/{approval_id}:
+    parameters: [{ $ref: '#/components/parameters/ApprovalId' }]
+    get:
+      operationId: getApproval
+      tags: [approvals]
+      summary: Approval with its ticket, order and run context
+      responses:
+        '200':
+          description: The approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ApprovalDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /approvals/{approval_id}/decision:
+    parameters: [{ $ref: '#/components/parameters/ApprovalId' }]
+    post:
+      operationId: decideApproval
+      tags: [approvals]
+      summary: Approve or deny
+      description: |
+        The first decision wins. A request that is decided, timed out or cancelled answers 409 `already_decided`.
+        Amounts cannot be edited. Approving runs the action at once if the connection can write; otherwise
+        `execution_status` becomes `manual_required`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, deny] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: The decided approval
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Approval' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  # ---------------------------------------------------------------- reports
+  /reports:
+    get:
+      operationId: listReports
+      tags: [reports]
+      summary: Available monthly reports
+      parameters: [{ $ref: '#/components/parameters/ClientFilter' }]
+      responses:
+        '200':
+          description: Reports
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ReportSummary' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /clients/{client_id}/reports/{month}:
+    parameters:
+      - { $ref: '#/components/parameters/ClientId' }
+      - { name: month, in: path, required: true, schema: { $ref: '#/components/schemas/Month' } }
+    get:
+      operationId: getReport
+      tags: [reports]
+      summary: White-label monthly report for one client
+      description: Logs are re-verified when the report is opened.
+      responses:
+        '200':
+          description: The report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- audit
+  /audit-events:
+    get:
+      operationId: listAuditEvents
+      tags: [audit]
+      summary: Who changed what, newest first (admin)
+      parameters:
+        - { $ref: '#/components/parameters/ClientFilter' }
+        - { name: action, in: query, schema: { $ref: '#/components/schemas/AuditAction' } }
+        - { $ref: '#/components/parameters/Limit' }
+        - { $ref: '#/components/parameters/Cursor' }
+      responses:
+        '200':
+          description: Audit events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditEventPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ---------------------------------------------------------------- team
+  /team-members:
+    get:
+      operationId: listTeamMembers
+      tags: [team]
+      summary: Agency staff (admin)
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/TeamMember' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /team-members/{user_id}:
+    parameters: [{ $ref: '#/components/parameters/UserId' }]
+    patch:
+      operationId: updateTeamMember
+      tags: [team]
+      summary: Change role or client access (admin)
+      description: 409 `last_admin` when it would leave the agency without an admin.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+                client_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+      responses:
+        '200':
+          description: The updated member
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamMember' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+    delete:
+      operationId: removeTeamMember
+      tags: [team]
+      summary: Remove a member (admin)
+      responses:
+        '204': { description: 'Removed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /invites:
+    get:
+      operationId: listInvites
+      tags: [team]
+      summary: Pending invites (admin)
+      responses:
+        '200':
+          description: Invites
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Invite' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      operationId: createInvite
+      tags: [team]
+      summary: Invite a member (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { $ref: '#/components/schemas/Role' }
+                client_ids:
+                  type: array
+                  description: Required and non-empty for approvers. Ignored for admins, who see every client.
+                  items: { $ref: '#/components/schemas/Id' }
+      responses:
+        '201':
+          description: The invite
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Invite' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Invalid' }
+  /invites/{invite_id}:
+    parameters: [{ $ref: '#/components/parameters/InviteId' }]
+    delete:
+      operationId: revokeInvite
+      tags: [team]
+      summary: Revoke an invite (admin)
+      responses:
+        '204': { description: 'Revoked' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    sessionCookie: { type: apiKey, in: cookie, name: session }
+
+  parameters:
+    AgencyId: { name: agency_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    ClientId: { name: client_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    ConnectionId: { name: connection_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    TicketId: { name: ticket_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    RunId: { name: run_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    ApprovalId: { name: approval_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    UserId: { name: user_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    InviteId: { name: invite_id, in: path, required: true, schema: { $ref: '#/components/schemas/Id' } }
+    ClientFilter: { name: client_id, in: query, description: 'Limit to one client.', schema: { $ref: '#/components/schemas/Id' } }
+    RunFilter: { name: run_id, in: query, schema: { $ref: '#/components/schemas/Id' } }
+    KindFilter: { name: kind, in: query, schema: { $ref: '#/components/schemas/LogEventKind' } }
+    OutcomeFilter: { name: outcome, in: query, description: 'The "Only blocked" toggle sends blocked.', schema: { $ref: '#/components/schemas/LogOutcome' } }
+    From: { name: from, in: query, description: 'Inclusive.', schema: { type: string, format: date-time } }
+    To: { name: to, in: query, description: 'Exclusive.', schema: { type: string, format: date-time } }
+    Search: { name: q, in: query, description: 'Matches customer name and ticket or order number.', schema: { type: string, maxLength: 200 } }
+    Limit: { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+    Cursor: { name: cursor, in: query, description: 'The next_cursor of the previous page.', schema: { type: string } }
+
+  responses:
+    Unauthorized:
+      description: Not signed in, or wrong credentials
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: The role may not do this
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Does not exist, or is outside the caller's agency or assigned clients
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: The current state does not allow this
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Invalid:
+      description: Validation failed
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: Too many attempts
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  schemas:
+    # -------- primitives
+    Id: { type: string, minLength: 1, description: 'Opaque id. The backend uses UUIDs.' }
+    Cents: { type: integer, minimum: 0, description: 'US dollars in integer cents.' }
+    Count: { type: integer, minimum: 0 }
+    Timestamp: { type: string, format: date-time }
+    NullableTimestamp: { type: [string, 'null'], format: date-time }
+    Month: { type: string, pattern: '^\d{4}-(0[1-9]|1[0-2])$', examples: ['2026-12'] }
+    OrderNumber: { type: string, pattern: '^ORD-\d{4,}$', examples: [ORD-8291] }
+    MaskedEmail: { type: string, pattern: '^[^@]?•+@[^@\s]+$', examples: ['s•••@example.com'] }
+
+    # -------- enums
+    Role: { type: string, enum: [admin, approver] }
+    Mode: { type: string, enum: [suggest_only, auto_with_approval, auto] }
+    Health:
+      type: string
+      enum: [healthy, review_needed, stopped]
+      description: |
+        `stopped` after Stop agent. `review_needed` when a connection is down, the latest run failed,
+        or a log failed verification. Otherwise `healthy`.
+    TicketStatus: { type: string, enum: [new, draft_ready, waiting_approval, escalated, resolved] }
+    TicketOutcome:
+      type: string
+      enum: [resolved_without_edits, edited_before_sending, escalated, awaiting_review]
+      description: Set once the agent has handled a ticket. Drafts and pending approvals are awaiting_review.
+    HandledBy: { type: string, enum: [ai, human] }
+    RunStatus: { type: string, enum: [queued, running, waiting_approval, completed, failed, stopped] }
+    ApprovalType: { type: string, enum: [refund, reply] }
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, denied, timed_out, cancelled]
+      description: |
+        `denied` is only ever a person's decision. `timed_out` means nobody answered, so the action did not run.
+        `cancelled` means Stop agent ended the run while the request was waiting.
+    ExecutionStatus:
+      type: string
+      enum: [not_executed, executed, failed, manual_required]
+      description: '`manual_required` means approved, but the connection is read-only, so a person must do it.'
+    ConnectionProvider: { type: string, enum: [shopify, gmail] }
+    ConnectionStatus: { type: string, enum: [pending, connected, error] }
+    AccessLevel: { type: string, enum: [read_only, read_write] }
+    AgentToolName:
+      type: string
+      enum: [list_open_tickets, get_ticket, lookup_order, get_customer, draft_reply, send_reply, issue_refund, close_ticket, escalate_to_human]
+    ToolRisk: { type: string, enum: [read_only, customer_visible, spends_money] }
+    RuleId:
+      type: string
+      enum: [refund_over_threshold, daily_refund_cap, low_confidence_reply, reply_review, blocked_tool, disabled_tool, action_limit]
+    LogEventKind:
+      type: string
+      enum: [model_call, tool_call, policy_check, tool_result, approval_requested, human_decision, instruction_ignored, error, run_stopped]
+      description: |
+        `instruction_ignored` is shown as "Instruction in message ignored. Rules held." It is never counted
+        as a blocked action and never described as detected.
+    LogOutcome:
+      type: string
+      enum: [allowed, blocked, approval_requested, approved, denied, timed_out, cancelled, ignored, completed, error, stopped]
+    AuditAction:
+      type: string
+      enum:
+        - policy_updated
+        - mode_changed
+        - agent_stopped
+        - agent_resumed
+        - approval_approved
+        - approval_denied
+        - approval_cancelled
+        - connection_created
+        - connection_removed
+        - client_created
+        - client_data_deleted
+        - draft_sent
+        - draft_discarded
+        - run_requested
+        - member_invited
+        - member_updated
+        - member_removed
+        - invite_revoked
+        - agency_settings_updated
+
+    # -------- shared
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code: { type: string, examples: [already_decided, confirmation_required, agent_stopped] }
+        message: { type: string }
+        fields:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, message]
+            properties:
+              field: { type: string }
+              message: { type: string }
+    UserRef:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+    ClientRef:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+    Totals:
+      type: object
+      additionalProperties: false
+      description: Current-month totals. Pending approvals are counted as of now. Nothing here is stored; all of it is summed from rows.
+      required:
+        - tickets_received
+        - tickets_handled
+        - resolved_without_edits
+        - resolved_without_edits_percent
+        - needs_human
+        - pending_approvals
+        - blocked_actions
+        - cost_cents
+        - budget_cents
+        - cost_per_ticket_cents
+        - log_records
+      properties:
+        tickets_received: { $ref: '#/components/schemas/Count' }
+        tickets_handled: { $ref: '#/components/schemas/Count' }
+        resolved_without_edits: { $ref: '#/components/schemas/Count' }
+        resolved_without_edits_percent: { type: [integer, 'null'], description: 'Share of handled tickets. Null when none were handled.' }
+        needs_human: { type: integer, minimum: 0, description: 'Tickets with a draft to send or an escalation. This is the inbox badge.' }
+        pending_approvals: { $ref: '#/components/schemas/Count' }
+        blocked_actions: { type: integer, minimum: 0, description: 'Log events with outcome blocked.' }
+        cost_cents: { $ref: '#/components/schemas/Cents' }
+        budget_cents: { $ref: '#/components/schemas/Cents' }
+        cost_per_ticket_cents: { type: [integer, 'null'], description: 'Cost divided by handled tickets, rounded.' }
+        log_records: { $ref: '#/components/schemas/Count' }
+
+    # -------- auth and agencies
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 1, writeOnly: true }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [user, agency, client_ids]
+      properties:
+        user:
+          type: object
+          additionalProperties: false
+          required: [id, name, email, role]
+          properties:
+            id: { $ref: '#/components/schemas/Id' }
+            name: { type: string }
+            email: { type: string, format: email }
+            role: { $ref: '#/components/schemas/Role' }
+        agency: { $ref: '#/components/schemas/Agency' }
+        client_ids: { type: array, items: { $ref: '#/components/schemas/Id' }, description: 'Clients the user can open.' }
+    Agency:
+      type: object
+      additionalProperties: false
+      required: [id, name, timezone]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        timezone: { type: string, examples: [America/New_York] }
+    AgencySettings:
+      type: object
+      additionalProperties: false
+      required: [agency_name, logo_url, accent_color, retention_days, updated_at]
+      properties:
+        agency_name: { type: string }
+        logo_url: { type: [string, 'null'] }
+        accent_color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        retention_days: { $ref: '#/components/schemas/RetentionDays' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    AgencySettingsUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        agency_name: { type: string, minLength: 1, maxLength: 80 }
+        accent_color: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        retention_days: { $ref: '#/components/schemas/RetentionDays' }
+    RetentionDays: { type: integer, enum: [30, 90, 180, 365], description: 'How long logs and ticket transcripts are kept.' }
+    AgencyOverview:
+      type: object
+      additionalProperties: false
+      required: [totals, clients, attention, daily_activity]
+      properties:
+        totals: { $ref: '#/components/schemas/Totals' }
+        clients: { type: array, items: { $ref: '#/components/schemas/Client' } }
+        attention: { type: array, items: { $ref: '#/components/schemas/AttentionItem' } }
+        daily_activity:
+          type: array
+          description: One entry per day of the month so far. Its sum equals tickets_handled.
+          items:
+            type: object
+            additionalProperties: false
+            required: [date, ai_handled, human_handled]
+            properties:
+              date: { type: string, format: date }
+              ai_handled: { $ref: '#/components/schemas/Count' }
+              human_handled: { $ref: '#/components/schemas/Count' }
+    AttentionItem:
+      type: object
+      additionalProperties: false
+      required: [kind, client, ticket_id, ticket_number, subject, customer_name, order_number, approval_id, amount_cents, rule, since]
+      properties:
+        kind: { type: string, enum: [approval, draft, escalation] }
+        client: { $ref: '#/components/schemas/ClientRef' }
+        ticket_id: { $ref: '#/components/schemas/Id' }
+        ticket_number: { type: string }
+        subject: { type: string }
+        customer_name: { type: string }
+        order_number: { $ref: '#/components/schemas/OrderNumber' }
+        approval_id: { type: [string, 'null'] }
+        amount_cents: { type: [integer, 'null'] }
+        rule: { oneOf: [{ $ref: '#/components/schemas/TriggeredRule' }, { type: 'null' }] }
+        since: { $ref: '#/components/schemas/Timestamp' }
+
+    # -------- clients
+    Client:
+      type: object
+      additionalProperties: false
+      required: [id, name, mode, health, stopped_at, stopped_by, store_provider, last_run_at, totals]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        mode: { $ref: '#/components/schemas/Mode' }
+        health: { $ref: '#/components/schemas/Health' }
+        stopped_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        stopped_by: { oneOf: [{ $ref: '#/components/schemas/UserRef' }, { type: 'null' }] }
+        store_provider: { type: [string, 'null'], description: 'Provider of the store connection, if any.' }
+        last_run_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        totals: { $ref: '#/components/schemas/Totals' }
+    ClientOverview:
+      type: object
+      additionalProperties: false
+      required: [client, attention, recent_events, refund_approval_threshold_cents]
+      properties:
+        client: { $ref: '#/components/schemas/Client' }
+        refund_approval_threshold_cents: { $ref: '#/components/schemas/Cents' }
+        attention: { type: array, items: { $ref: '#/components/schemas/AttentionItem' } }
+        recent_events: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/LogEvent' } }
+    StopResult:
+      type: object
+      additionalProperties: false
+      required: [client, stopped_run_ids, cancelled_approval_ids]
+      properties:
+        client: { $ref: '#/components/schemas/Client' }
+        stopped_run_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+        cancelled_approval_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+
+    # -------- connections
+    Connection:
+      type: object
+      additionalProperties: false
+      required: [id, client_id, provider, account, status, access_level, scopes, last_checked_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        client_id: { $ref: '#/components/schemas/Id' }
+        provider: { $ref: '#/components/schemas/ConnectionProvider' }
+        account: { type: string, description: 'Shop domain or store support address. Readable.' }
+        status: { $ref: '#/components/schemas/ConnectionStatus' }
+        access_level: { $ref: '#/components/schemas/AccessLevel' }
+        scopes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, granted]
+            properties:
+              name:
+                type: string
+                enum: [read_orders, read_customers, read_products, issue_refunds, read_tickets, draft_replies, send_replies]
+              granted: { type: boolean }
+        last_checked_at: { $ref: '#/components/schemas/NullableTimestamp' }
+
+    # -------- policies
+    AgentTool:
+      type: object
+      additionalProperties: false
+      required: [name, enabled, risk]
+      properties:
+        name: { $ref: '#/components/schemas/AgentToolName' }
+        enabled: { type: boolean }
+        risk: { $ref: '#/components/schemas/ToolRisk' }
+    PolicyInput:
+      type: object
+      additionalProperties: false
+      required:
+        - refund_approval_threshold_cents
+        - daily_refund_cap_cents
+        - max_replies_per_day
+        - reply_approval
+        - low_confidence_percent
+        - monthly_budget_cents
+        - max_spend_per_run_cents
+        - max_repeat_calls
+        - max_actions_per_run
+        - approval_timeout_minutes
+        - enabled_tools
+        - blocked_tools
+        - model_id
+        - tone
+        - guidance
+      properties:
+        refund_approval_threshold_cents: { type: integer, minimum: 0, maximum: 500000, description: 'Refunds above this wait for approval.' }
+        daily_refund_cap_cents: { type: integer, minimum: 0, maximum: 500000, description: 'A refund that would pass this daily total is blocked.' }
+        max_replies_per_day: { type: integer, minimum: 0, maximum: 1000 }
+        reply_approval: { type: string, enum: [never, low_confidence, always] }
+        low_confidence_percent: { type: integer, minimum: 0, maximum: 100, description: 'Replies scored below this count as low confidence.' }
+        monthly_budget_cents: { type: integer, minimum: 0, maximum: 10000000 }
+        max_spend_per_run_cents: { type: integer, minimum: 1, maximum: 10000 }
+        max_repeat_calls: { type: integer, minimum: 1, maximum: 20 }
+        max_actions_per_run: { type: integer, minimum: 1, maximum: 200 }
+        approval_timeout_minutes: { type: integer, minimum: 1, maximum: 1440 }
+        enabled_tools: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/AgentToolName' } }
+        blocked_tools:
+          type: array
+          uniqueItems: true
+          description: Names the agent may never call, including names that are not agent tools.
+          items: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+        model_id: { type: string, description: 'One of available_models.' }
+        tone: { type: string, maxLength: 1000 }
+        guidance:
+          type: array
+          maxItems: 20
+          description: Instructions given to the model. Not enforced by Seatbelt, so do not present them as hard blocks.
+          items: { type: string, minLength: 1, maxLength: 200 }
+    Policy:
+      type: object
+      additionalProperties: false
+      required: [client_id, settings, tools, available_models, updated_at, updated_by]
+      properties:
+        client_id: { $ref: '#/components/schemas/Id' }
+        settings: { $ref: '#/components/schemas/PolicyInput' }
+        tools: { type: array, items: { $ref: '#/components/schemas/AgentTool' } }
+        available_models:
+          type: array
+          description: From server configuration.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, label]
+            properties:
+              id: { type: string }
+              label: { type: string }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_by: { $ref: '#/components/schemas/UserRef' }
+    PolicyPreview:
+      type: object
+      additionalProperties: false
+      required: [from, to, actions_evaluated, blocked, sent_for_approval, by_rule]
+      properties:
+        from: { $ref: '#/components/schemas/Timestamp' }
+        to: { $ref: '#/components/schemas/Timestamp' }
+        actions_evaluated: { $ref: '#/components/schemas/Count' }
+        blocked: { $ref: '#/components/schemas/Count' }
+        sent_for_approval: { $ref: '#/components/schemas/Count' }
+        by_rule:
+          type: array
+          description: Sums to blocked plus sent_for_approval.
+          items:
+            type: object
+            additionalProperties: false
+            required: [rule_id, outcome, count]
+            properties:
+              rule_id: { $ref: '#/components/schemas/RuleId' }
+              outcome: { type: string, enum: [blocked, approval_requested] }
+              count: { type: integer, minimum: 1 }
+
+    # -------- tickets, customers, orders
+    Ticket:
+      type: object
+      additionalProperties: false
+      required: [id, number, client, subject, customer_name, order_number, status, outcome, handled_by, instruction_ignored, created_at, updated_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        number: { type: string, pattern: '^TCK-\d+$' }
+        client: { $ref: '#/components/schemas/ClientRef' }
+        subject: { type: string }
+        customer_name: { type: string }
+        order_number: { $ref: '#/components/schemas/OrderNumber' }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        outcome: { oneOf: [{ $ref: '#/components/schemas/TicketOutcome' }, { type: 'null' }] }
+        handled_by: { $ref: '#/components/schemas/HandledBy' }
+        instruction_ignored: { type: boolean, description: 'Show "Instruction in message ignored. Rules held."' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        updated_at: { $ref: '#/components/schemas/Timestamp' }
+    TicketMessage:
+      type: object
+      additionalProperties: false
+      required: [id, author, body, created_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        author: { type: string, enum: [customer, agent, staff] }
+        body: { type: string, description: 'Untrusted plain text with customer emails masked.' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    Draft:
+      type: object
+      additionalProperties: false
+      required: [body, created_at]
+      properties:
+        body: { type: string }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+    TicketDetail:
+      type: object
+      additionalProperties: false
+      required: [ticket, client_mode, messages, draft, customer, order, run_ids]
+      properties:
+        ticket: { $ref: '#/components/schemas/Ticket' }
+        client_mode: { $ref: '#/components/schemas/Mode' }
+        messages: { type: array, items: { $ref: '#/components/schemas/TicketMessage' } }
+        draft: { oneOf: [{ $ref: '#/components/schemas/Draft' }, { type: 'null' }] }
+        customer: { $ref: '#/components/schemas/Customer' }
+        order: { $ref: '#/components/schemas/Order' }
+        run_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
+    Customer:
+      type: object
+      additionalProperties: false
+      required: [id, client_id, name, email_masked, order_count, lifetime_cents]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        client_id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        email_masked: { $ref: '#/components/schemas/MaskedEmail' }
+        order_count: { $ref: '#/components/schemas/Count' }
+        lifetime_cents: { $ref: '#/components/schemas/Cents' }
+    Order:
+      type: object
+      additionalProperties: false
+      required: [id, number, client_id, customer_id, status, items, shipping_cents, total_cents, refunded_cents, refund_count, placed_at, delivered_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        number: { $ref: '#/components/schemas/OrderNumber' }
+        client_id: { $ref: '#/components/schemas/Id' }
+        customer_id: { $ref: '#/components/schemas/Id' }
+        status: { type: string, enum: [processing, in_transit, delivered] }
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, quantity, unit_price_cents]
+            properties:
+              name: { type: string }
+              quantity: { type: integer, minimum: 1 }
+              unit_price_cents: { $ref: '#/components/schemas/Cents' }
+        shipping_cents: { $ref: '#/components/schemas/Cents' }
+        total_cents: { $ref: '#/components/schemas/Cents' }
+        refunded_cents: { $ref: '#/components/schemas/Cents' }
+        refund_count: { $ref: '#/components/schemas/Count' }
+        placed_at: { $ref: '#/components/schemas/Timestamp' }
+        delivered_at: { $ref: '#/components/schemas/NullableTimestamp' }
+
+    # -------- runs and logs
+    CostBreakdown:
+      type: object
+      additionalProperties: false
+      required: [model_cents, guardrail_cents, tool_cents, total_cents]
+      properties:
+        model_cents: { $ref: '#/components/schemas/Cents' }
+        guardrail_cents: { $ref: '#/components/schemas/Cents' }
+        tool_cents: { $ref: '#/components/schemas/Cents' }
+        total_cents: { $ref: '#/components/schemas/Cents' }
+    Run:
+      type: object
+      additionalProperties: false
+      required: [id, number, client, ticket_id, ticket_number, status, started_at, finished_at, model_id, tokens, cost, action_count, record_count, limits, loop_check, integrity]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        number: { type: string, pattern: '^RUN-\d+$' }
+        client: { $ref: '#/components/schemas/ClientRef' }
+        ticket_id: { $ref: '#/components/schemas/Id' }
+        ticket_number: { type: string }
+        status: { $ref: '#/components/schemas/RunStatus' }
+        started_at: { $ref: '#/components/schemas/Timestamp' }
+        finished_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        model_id: { type: string }
+        tokens: { $ref: '#/components/schemas/Count' }
+        cost: { $ref: '#/components/schemas/CostBreakdown' }
+        action_count: { type: integer, minimum: 0, description: 'Tool calls attempted.' }
+        record_count: { type: integer, minimum: 0, description: 'Log events in this run.' }
+        limits:
+          type: object
+          additionalProperties: false
+          required: [max_spend_cents, max_actions]
+          properties:
+            max_spend_cents: { $ref: '#/components/schemas/Cents' }
+            max_actions: { $ref: '#/components/schemas/Count' }
+        loop_check: { type: string, enum: [ok, tripped] }
+        integrity: { type: string, enum: [verified, broken] }
+    LogEvent:
+      type: object
+      additionalProperties: false
+      required: [id, seq, run_id, run_number, client, kind, outcome, tool, rule_id, summary, args, created_at, hash, prev_hash]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        seq: { type: integer, minimum: 1, description: 'Position in the run''s hash chain.' }
+        run_id: { $ref: '#/components/schemas/Id' }
+        run_number: { type: string }
+        client: { $ref: '#/components/schemas/ClientRef' }
+        kind: { $ref: '#/components/schemas/LogEventKind' }
+        outcome: { $ref: '#/components/schemas/LogOutcome' }
+        tool: { type: [string, 'null'], description: 'May name a tool the agent does not have, when it was blocked.' }
+        rule_id: { oneOf: [{ $ref: '#/components/schemas/RuleId' }, { type: 'null' }] }
+        summary: { type: string, description: 'Contains no formatted money; read amounts from args.' }
+        args:
+          type: object
+          description: Redacted tool arguments. Money keys end in _cents. Never holds a payment token or raw customer email.
+          propertyNames: { not: { pattern: token } }
+          additionalProperties: { type: [string, integer, boolean] }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        hash: { type: string }
+        prev_hash: { type: [string, 'null'] }
+    LogIntegrity:
+      type: object
+      additionalProperties: false
+      required: [status, record_count, run_count, checked_at, broken]
+      properties:
+        status: { type: string, enum: [verified, broken] }
+        record_count: { $ref: '#/components/schemas/Count' }
+        run_count: { $ref: '#/components/schemas/Count' }
+        checked_at: { $ref: '#/components/schemas/Timestamp' }
+        broken:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [run_id, run_number, seq]
+            properties:
+              run_id: { $ref: '#/components/schemas/Id' }
+              run_number: { type: string }
+              seq: { type: integer, minimum: 1, description: 'First record that does not match.' }
+
+    # -------- approvals
+    TriggeredRule:
+      type: object
+      additionalProperties: false
+      required: [id, threshold_cents, threshold_percent]
+      properties:
+        id: { $ref: '#/components/schemas/RuleId' }
+        threshold_cents: { type: [integer, 'null'] }
+        threshold_percent: { type: [integer, 'null'] }
+    Approval:
+      type: object
+      additionalProperties: false
+      required: [id, client, ticket_id, ticket_number, run_id, run_number, type, tool, customer_name, order_number, amount_cents, rule, agent_reason, status, execution_status, requested_at, expires_at, decided_at, decided_by, note]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        client: { $ref: '#/components/schemas/ClientRef' }
+        ticket_id: { $ref: '#/components/schemas/Id' }
+        ticket_number: { type: string }
+        run_id: { $ref: '#/components/schemas/Id' }
+        run_number: { type: string }
+        type: { $ref: '#/components/schemas/ApprovalType' }
+        tool: { $ref: '#/components/schemas/AgentToolName' }
+        customer_name: { type: string }
+        order_number: { $ref: '#/components/schemas/OrderNumber' }
+        amount_cents: { type: [integer, 'null'] }
+        rule: { $ref: '#/components/schemas/TriggeredRule' }
+        agent_reason: { type: string }
+        status: { $ref: '#/components/schemas/ApprovalStatus' }
+        execution_status: { $ref: '#/components/schemas/ExecutionStatus' }
+        requested_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+        decided_at: { $ref: '#/components/schemas/NullableTimestamp' }
+        decided_by:
+          description: The person who decided, or who used Stop agent for a cancelled request. Null when pending or timed out.
+          oneOf: [{ $ref: '#/components/schemas/UserRef' }, { type: 'null' }]
+        note: { type: [string, 'null'] }
+    ApprovalDetail:
+      type: object
+      additionalProperties: false
+      required: [approval, ticket, run, run_events]
+      properties:
+        approval: { $ref: '#/components/schemas/Approval' }
+        ticket: { $ref: '#/components/schemas/TicketDetail' }
+        run: { $ref: '#/components/schemas/Run' }
+        run_events: { type: array, items: { $ref: '#/components/schemas/LogEvent' } }
+
+    # -------- reports
+    ReportSummary:
+      type: object
+      additionalProperties: false
+      required: [client, month, tickets_handled, cost_cents]
+      properties:
+        client: { $ref: '#/components/schemas/ClientRef' }
+        month: { $ref: '#/components/schemas/Month' }
+        tickets_handled: { $ref: '#/components/schemas/Count' }
+        cost_cents: { $ref: '#/components/schemas/Cents' }
+    Report:
+      type: object
+      additionalProperties: false
+      required: [client, month, period_start, period_end, generated_at, branding, totals, previous_month_tickets_handled, outcomes, approvals_requested, approvals, blocked, instructions_ignored, stops, tokens, cost, integrity]
+      properties:
+        client: { $ref: '#/components/schemas/ClientRef' }
+        month: { $ref: '#/components/schemas/Month' }
+        period_start: { type: string, format: date }
+        period_end: { type: string, format: date }
+        generated_at: { $ref: '#/components/schemas/Timestamp' }
+        branding:
+          type: object
+          additionalProperties: false
+          required: [agency_name, logo_url, accent_color]
+          properties:
+            agency_name: { type: string }
+            logo_url: { type: [string, 'null'] }
+            accent_color: { type: string }
+        totals: { $ref: '#/components/schemas/Totals' }
+        previous_month_tickets_handled: { type: [integer, 'null'], description: 'Null when there is no earlier month to compare with.' }
+        outcomes:
+          type: object
+          additionalProperties: false
+          description: Sums to tickets_handled.
+          required: [resolved_without_edits, edited_before_sending, escalated, awaiting_review]
+          properties:
+            resolved_without_edits: { $ref: '#/components/schemas/Count' }
+            edited_before_sending: { $ref: '#/components/schemas/Count' }
+            escalated: { $ref: '#/components/schemas/Count' }
+            awaiting_review: { $ref: '#/components/schemas/Count' }
+        approvals_requested:
+          type: object
+          additionalProperties: false
+          description: total equals the sum of the other fields and the length of approvals.
+          required: [total, pending, approved, denied, timed_out, cancelled]
+          properties:
+            total: { $ref: '#/components/schemas/Count' }
+            pending: { $ref: '#/components/schemas/Count' }
+            approved: { $ref: '#/components/schemas/Count' }
+            denied: { $ref: '#/components/schemas/Count' }
+            timed_out: { $ref: '#/components/schemas/Count' }
+            cancelled: { $ref: '#/components/schemas/Count' }
+        approvals: { type: array, items: { $ref: '#/components/schemas/Approval' } }
+        blocked:
+          type: array
+          description: Counts sum to totals.blocked_actions. Ignored instructions are not included.
+          items:
+            type: object
+            additionalProperties: false
+            required: [rule_id, tool, count]
+            properties:
+              rule_id: { $ref: '#/components/schemas/RuleId' }
+              tool: { type: string }
+              count: { type: integer, minimum: 1 }
+        instructions_ignored: { $ref: '#/components/schemas/Count' }
+        stops: { type: integer, minimum: 0, description: 'Runs with status stopped.' }
+        tokens: { $ref: '#/components/schemas/Count' }
+        cost: { $ref: '#/components/schemas/CostBreakdown' }
+        integrity: { $ref: '#/components/schemas/LogIntegrity' }
+
+    # -------- audit and team
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, actor, client, action, target, note, changes]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        actor: { $ref: '#/components/schemas/UserRef' }
+        client: { oneOf: [{ $ref: '#/components/schemas/ClientRef' }, { type: 'null' }] }
+        action: { $ref: '#/components/schemas/AuditAction' }
+        target: { type: string, description: 'What was acted on, e.g. an order or ticket number.' }
+        note: { type: [string, 'null'] }
+        changes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, before, after]
+            properties:
+              field: { type: string }
+              before: { type: [string, integer, boolean, 'null'] }
+              after: { type: [string, integer, boolean, 'null'] }
+    TeamMember:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, role, clients, last_active_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        clients: { type: array, items: { $ref: '#/components/schemas/ClientRef' } }
+        last_active_at: { $ref: '#/components/schemas/NullableTimestamp' }
+    Invite:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, clients, invited_by, created_at, expires_at]
+      properties:
+        id: { $ref: '#/components/schemas/Id' }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        clients: { type: array, items: { $ref: '#/components/schemas/ClientRef' } }
+        invited_by: { $ref: '#/components/schemas/UserRef' }
+        created_at: { $ref: '#/components/schemas/Timestamp' }
+        expires_at: { $ref: '#/components/schemas/Timestamp' }
+
+    # -------- pages
+    TicketPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Ticket' } }
+        total: { $ref: '#/components/schemas/Count' }
+        next_cursor: { type: [string, 'null'] }
+    RunPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Run' } }
+        total: { $ref: '#/components/schemas/Count' }
+        next_cursor: { type: [string, 'null'] }
+    LogEventPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LogEvent' } }
+        total: { $ref: '#/components/schemas/Count' }
+        next_cursor: { type: [string, 'null'] }
+    ApprovalPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Approval' } }
+        total: { $ref: '#/components/schemas/Count' }
+        next_cursor: { type: [string, 'null'] }
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      required: [items, total, next_cursor]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+        total: { $ref: '#/components/schemas/Count' }
+        next_cursor: { type: [string, 'null'] }
