@@ -27,6 +27,11 @@ describe("status chip", () => {
     draft: "Draft",
     escalated: "Escalated",
     review_needed: "Review needed",
+    queued: "Queued",
+    running: "Running",
+    waiting_approval: "Waiting for approval",
+    completed: "Completed",
+    failed: "Failed",
   };
 
   it("has a label for every status", () => {

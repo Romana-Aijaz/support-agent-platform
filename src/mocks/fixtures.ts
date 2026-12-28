@@ -323,11 +323,11 @@ type Scenario =
   | { kind: "draft_ready"; reply: string }
   /** A person sent the draft, as written or edited. */
   | { kind: "draft_sent"; reply: string; edited?: string; by: string }
-  | { kind: "auto_reply"; reply: string; confidence: number; refund?: Refund }
+  | { kind: "auto_reply"; reply: string; confidence: number }
   | { kind: "escalated"; reason: string }
   | { kind: "refund_blocked"; refund: Refund }
   | { kind: "reply_approval"; reply: string; confidence: number; reason: string }
-  | { kind: "refund_approval"; refund: Refund; reply: string; reason: string; approved?: Decision; denied?: Decision; timed_out?: true };
+  | { kind: "refund_approval"; refund: Refund; reply: string; reason: string; confidence?: number; approved?: Decision; denied?: Decision; timed_out?: true };
 
 interface Seed {
   n: number;
@@ -363,9 +363,11 @@ const seeds: Seed[] = [
   { n: 855, order: 4717, at: et(11, "10:40"), subject: "Mirror delivery window", body: "Will someone need to be home for the mirror?", tokens: 6890, cost: [10, 1, 1],
     scenario: { kind: "auto_reply", confidence: 90, reply: "Hi Kenji, yes, the carrier needs a signature. They will text you a two-hour window." } },
   { n: 862, order: 4731, at: et(14, "12:10"), subject: "One candle arrived broken", body: "One of the two candles in ORD-4731 was snapped in half.", tokens: 11840, cost: [18, 2, 2],
-    scenario: { kind: "auto_reply", confidence: 92, refund: { cents: 3500 }, reply: "Hi Ana, sorry about the broken candle. I have refunded $35.00 for it to your original payment method." } },
+    scenario: { kind: "refund_approval", refund: { cents: 3500 }, confidence: 92, reply: "Hi Ana, sorry about the broken candle. I have refunded $35.00 for it to your original payment method.", reason: "One of two candles arrived broken, reported a day after delivery. No earlier refunds on this order.",
+      approved: { by: "usr_maya", at: et(14, "12:21") } } },
   { n: 866, order: 4739, at: et(16, "16:25"), subject: "Chipped vase", body: "One of my two vases has a chip on the rim.", tokens: 12030, cost: [18, 2, 2],
-    scenario: { kind: "auto_reply", confidence: 89, refund: { cents: 4500 }, reply: "Hi Rosa, sorry about the chip. I have refunded $45.00 for that vase to your original payment method." } },
+    scenario: { kind: "refund_approval", refund: { cents: 4500 }, confidence: 89, reply: "Hi Rosa, sorry about the chip. I have refunded $45.00 for that vase to your original payment method.", reason: "One of two vases arrived chipped, reported a day after delivery. No earlier refunds on this order.",
+      approved: { by: "usr_alex", at: et(16, "16:38") } } },
   { n: 869, order: 1081, at: et(17, "11:55"), subject: "Can I exchange for a medium?", body: "The dress is lovely but a bit big. Can I swap it for a medium?", tokens: 7010, cost: [11, 1, 1],
     scenario: { kind: "draft_sent", by: "usr_alex", reply: "Hi Zara, yes. Send it back within 30 days and we will ship the medium as soon as it arrives." } },
   { n: 871, order: 4455, at: et(19, "14:30"), subject: "Refund for a bag I bought in November", body: "I changed my mind about the weekender. I would like a full refund.", tokens: 13900, cost: [21, 2, 2],
@@ -471,14 +473,11 @@ function build(seed: Seed, index: number): void {
   // --- log
   let clock = started_at;
   let seq = 0;
-  let prev: string | null = null;
   const log = (...steps: Step[]): void => {
     for (const step of steps) {
       seq += 1;
-      const content = { tool: null, rule_id: null, args: {}, ...step, id: `evt_${runNumber}_${seq}`, seq, run_id, client_id: ord.client_id, created_at: clock };
-      const hash = hashEvent(content, prev);
-      events.push({ ...content, hash, prev_hash: prev });
-      prev = hash;
+      // The running totals and hashes are filled in below, once every step of the run is known.
+      events.push({ tool: null, rule_id: null, args: {}, ...step, id: `evt_${runNumber}_${seq}`, seq, run_id, client_id: ord.client_id, spend_so_far_cents: 0, tokens_so_far: 0, created_at: clock, hash: "", prev_hash: null });
       clock = plus(clock, STEP_SECONDS);
     }
   };
@@ -509,7 +508,7 @@ function build(seed: Seed, index: number): void {
   }
 
   const refundArgs = (cents: number) => ({ order_number: ord.number, amount_cents: cents, currency: "USD", customer_email: customer.email_masked });
-  const executeRefund = (cents: number, approval_id: string | null): void => {
+  const executeRefund = (cents: number, approval_id: string): void => {
     log(result("issue_refund", `Refund issued for ${ord.number}`));
     refunds.push({ id: `ref_${n}`, order_id: ord.id, run_id, approval_id, amount_cents: cents, created_at: lastEventAt() });
   };
@@ -518,7 +517,10 @@ function build(seed: Seed, index: number): void {
     ticket.status = "escalated";
   };
   const requestApproval = (type: S["ApprovalType"], amount_cents: number | null, rule: S["TriggeredRule"], agent_reason: string): ApprovalRow => {
-    const summary = type === "refund" ? `Refund for ${ord.number} is above the approval threshold` : "Reply confidence is below the threshold";
+    const summary =
+      type === "reply" ? "Reply confidence is below the threshold"
+      : rule.id === "refund_review" ? `Refund for ${ord.number} waits for approval in Auto with approval mode`
+      : `Refund for ${ord.number} is above the approval threshold`;
     log({ kind: "approval_requested", outcome: "approval_requested", tool: type === "refund" ? "issue_refund" : "send_reply", rule_id: rule.id, summary, args: type === "refund" ? refundArgs(amount_cents!) : {} });
     const requested_at = lastEventAt();
     const row: ApprovalRow = {
@@ -553,10 +555,6 @@ function build(seed: Seed, index: number): void {
       break;
     }
     case "auto_reply":
-      if (sc.refund) {
-        log(call("issue_refund", refundArgs(sc.refund.cents)), allowed("issue_refund"));
-        executeRefund(sc.refund.cents, null);
-      }
       log(...ok("send_reply", { ticket_number: ticket.number, confidence_percent: sc.confidence }, "Reply sent"));
       reply(sc.reply, "agent", lastEventAt());
       log(...ok("close_ticket", { ticket_number: ticket.number }, "Ticket closed"));
@@ -581,7 +579,10 @@ function build(seed: Seed, index: number): void {
     case "refund_approval": {
       log(...ok("get_customer", { customer_email: customer.email_masked }, "Checked refund history"));
       log(call("issue_refund", refundArgs(sc.refund.cents)));
-      const row = requestApproval("refund", sc.refund.cents, { id: "refund_over_threshold", threshold_cents: policy.refund_approval_threshold_cents, threshold_percent: null }, sc.reason);
+      const limit = policy.refund_approval_threshold_cents;
+      // Both clients with refunds are in Auto with approval, so a refund up to the limit waits because of the mode.
+      const rule: S["TriggeredRule"] = sc.refund.cents > limit ? { id: "refund_over_threshold", threshold_cents: limit, threshold_percent: null } : { id: "refund_review", threshold_cents: null, threshold_percent: null };
+      const row = requestApproval("refund", sc.refund.cents, rule, sc.reason);
       const decision = sc.approved ?? sc.denied;
       if (sc.timed_out) {
         clock = row.expires_at;
@@ -600,7 +601,7 @@ function build(seed: Seed, index: number): void {
         if (sc.approved) {
           executeRefund(sc.refund.cents, row.id);
           row.execution_status = "executed";
-          log(...ok("send_reply", { ticket_number: ticket.number, confidence_percent: 90 }, "Reply sent"));
+          log(...ok("send_reply", { ticket_number: ticket.number, confidence_percent: sc.confidence ?? 90 }, "Reply sent"));
           reply(sc.reply, "agent", lastEventAt());
           ticket.status = "resolved";
           ticket.resolution = "without_edits";
@@ -619,6 +620,20 @@ function build(seed: Seed, index: number): void {
   ticket.updated_at = ticket.messages.at(-1)!.created_at > lastEventAt() ? ticket.messages.at(-1)!.created_at : lastEventAt();
   tickets.push(ticket);
   const [model_cents, guardrail_cents, tool_cents] = seed.cost;
+
+  // The first record, the model call, has all the tokens plus the model and guardrail cost. Tool cost builds up over the tool calls.
+  const own = events.slice(-seq);
+  const calls = own.filter((e) => e.kind === "tool_call").length;
+  let called = 0;
+  let prev: string | null = null;
+  for (const e of own) {
+    if (e.kind === "tool_call") called += 1;
+    e.tokens_so_far = seed.tokens;
+    e.spend_so_far_cents = model_cents + guardrail_cents + Math.floor((tool_cents * called) / calls);
+    e.prev_hash = prev;
+    e.hash = prev = hashEvent(e, prev);
+  }
+
   runs.push({
     id: run_id,
     number: `RUN-${runNumber}`,

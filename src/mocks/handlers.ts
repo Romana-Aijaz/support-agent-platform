@@ -137,8 +137,8 @@ function csv(events: S["LogEvent"][]): string {
     const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
     return `"${safe.replaceAll('"', '""')}"`;
   };
-  const header = ["created_at", "client", "run", "seq", "kind", "tool", "outcome", "rule_id", "summary", "args", "hash"];
-  const rows = events.map((e) => [e.created_at, e.client.name, e.run_number, e.seq, e.kind, e.tool, e.outcome, e.rule_id, e.summary, JSON.stringify(e.args), e.hash]);
+  const header = ["created_at", "client", "run", "seq", "kind", "tool", "outcome", "rule_id", "summary", "args", "spend_so_far_cents", "tokens_so_far", "hash"];
+  const rows = events.map((e) => [e.created_at, e.client.name, e.run_number, e.seq, e.kind, e.tool, e.outcome, e.rule_id, e.summary, JSON.stringify(e.args), e.spend_so_far_cents, e.tokens_so_far, e.hash]);
   return [header, ...rows].map((r) => r.map(cell).join(",")).join("\r\n");
 }
 

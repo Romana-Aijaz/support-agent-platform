@@ -5,9 +5,13 @@ import { Lock } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, type ReactNode } from "react";
+import { approvalQuery } from "@/api/approvals";
+import { clientOverviewQuery } from "@/api/clients";
+import { runQuery } from "@/api/runs";
 import { sessionQuery, setSession, signOut } from "@/api/session";
 import { HOME, loginPath } from "@/lib/return-to";
-import { canOpen, findRoute } from "@/lib/routes";
+import { approvalIdIn, canOpen, clientIdIn, findRoute, runIdIn } from "@/lib/routes";
+import { useClientScope } from "@/lib/use-client-scope";
 import { Button } from "../ui/button";
 import { EmptyState } from "../ui/empty-state";
 import { ErrorBanner } from "../ui/error-banner";
@@ -24,6 +28,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const client = useQueryClient();
   const { data: session, isError, refetch } = useQuery(sessionQuery);
+  const clientId = useClientScope();
+  const approvalId = approvalIdIn(pathname);
+  const clientName = useQuery({ ...clientOverviewQuery(clientId ?? ""), enabled: !!session && !!clientId }).data?.client.name;
+  const orderNumber = useQuery({ ...approvalQuery(approvalId ?? ""), enabled: !!session && approvalId !== null }).data?.approval.order_number;
+  const runId = runIdIn(pathname);
+  const runNumber = useQuery({ ...runQuery(runId ?? ""), enabled: !!session && runId !== null }).data?.run.number;
   const choseToLeave = useRef(false);
 
   useEffect(() => {
@@ -53,6 +63,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   const allowed = canOpen(session.user.role, pathname);
+  const { title } = findRoute(pathname) ?? {};
+  const clientCrumb = clientId !== null && (clientName ?? "Client");
+  const crumbs =
+    clientIdIn(pathname) !== null
+      ? [canOpen(session.user.role, "/clients") && title, clientCrumb] // The client list is a step on the way only for people who can open it.
+      : runId !== null
+        ? [title, runNumber ? `Run #${runNumber}` : "Run"]
+        : [clientCrumb, title, approvalId !== null && (orderNumber ? `#${orderNumber}` : "Request")];
   const leave = async () => {
     await signOut();
     choseToLeave.current = true;
@@ -66,7 +84,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <Sidebar session={session} onSignOut={leave} />
       <div className="min-w-0 flex-1">
-        <Topbar crumbs={[session.agency.name, allowed ? findRoute(pathname)!.title : "No access"]} />
+        <Topbar crumbs={[session.agency.name, ...(allowed ? crumbs.filter((c) => !!c).map(String) : ["No access"])]} showLogChip={clientId === null && approvalId === null} />
         <main id="content" tabIndex={-1} className="px-10 py-6">
           {allowed ? (
             children

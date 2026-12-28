@@ -1,5 +1,6 @@
 /** Request checks for the mock API. Limits mirror contract/openapi.yaml. */
 import type { components } from "../api/schema";
+import { limitError, type LimitField } from "../lib/policy-limits";
 import { AGENT_TOOLS, AVAILABLE_MODELS } from "./fixtures";
 import { ApiError, invalid } from "./store";
 
@@ -48,6 +49,15 @@ export function clientIds(body: Body, allowed: string[]): string[] {
   return ids;
 }
 
+/** Says the same as the form, so a refusal by the API reads like one on the page. */
+function limit(body: Body, field: LimitField): number {
+  const v = body[field];
+  if (typeof v !== "number" || !Number.isInteger(v)) throw invalid(field, "Enter a whole number.");
+  const error = limitError(field, v);
+  if (error) throw invalid(field, error);
+  return v;
+}
+
 export function policy(body: Body): S["PolicyInput"] {
   const errors: { field: string; message: string }[] = [];
   const check = <T>(read: () => T): T => {
@@ -60,16 +70,16 @@ export function policy(body: Body): S["PolicyInput"] {
     }
   };
   const result: S["PolicyInput"] = {
-    refund_approval_threshold_cents: check(() => integer(body, "refund_approval_threshold_cents", 0, 500_000)),
-    daily_refund_cap_cents: check(() => integer(body, "daily_refund_cap_cents", 0, 500_000)),
-    max_replies_per_day: check(() => integer(body, "max_replies_per_day", 0, 1000)),
+    refund_approval_threshold_cents: check(() => limit(body, "refund_approval_threshold_cents")),
+    daily_refund_cap_cents: check(() => limit(body, "daily_refund_cap_cents")),
+    max_replies_per_day: check(() => limit(body, "max_replies_per_day")),
     reply_approval: check(() => oneOf(body, "reply_approval", ["never", "low_confidence", "always"])),
-    low_confidence_percent: check(() => integer(body, "low_confidence_percent", 0, 100)),
-    monthly_budget_cents: check(() => integer(body, "monthly_budget_cents", 0, 10_000_000)),
-    max_spend_per_run_cents: check(() => integer(body, "max_spend_per_run_cents", 1, 10_000)),
-    max_repeat_calls: check(() => integer(body, "max_repeat_calls", 1, 20)),
-    max_actions_per_run: check(() => integer(body, "max_actions_per_run", 1, 200)),
-    approval_timeout_minutes: check(() => integer(body, "approval_timeout_minutes", 1, 1440)),
+    low_confidence_percent: check(() => limit(body, "low_confidence_percent")),
+    monthly_budget_cents: check(() => limit(body, "monthly_budget_cents")),
+    max_spend_per_run_cents: check(() => limit(body, "max_spend_per_run_cents")),
+    max_repeat_calls: check(() => limit(body, "max_repeat_calls")),
+    max_actions_per_run: check(() => limit(body, "max_actions_per_run")),
+    approval_timeout_minutes: check(() => limit(body, "approval_timeout_minutes")),
     enabled_tools: check(() =>
       strings(body, "enabled_tools").map((name) => {
         const tool = AGENT_TOOLS.find((t) => t.name === name);

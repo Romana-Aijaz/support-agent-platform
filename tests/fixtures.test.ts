@@ -76,11 +76,12 @@ describe("fixtures", () => {
 
   it("log exactly what each client's own policy would decide", () => {
     for (const { client_id, settings } of db.policies) {
+      const { mode } = db.clients.find((c) => c.id === client_id)!;
       const events = db.events.filter((e) => e.client_id === client_id);
       const logged = events
         .filter((e) => e.outcome === "blocked" || e.outcome === "approval_requested")
         .map((e) => `${e.run_id} ${e.tool} ${e.outcome} ${e.rule_id}`);
-      const replayed = replay(events, settings, db.agency.timezone)
+      const replayed = replay(events, settings, mode, db.agency.timezone)
         .filter((v) => v.outcome !== "allowed")
         .map((v) => {
           const call = events.find((e) => e.id === v.event_id)!;
@@ -98,6 +99,27 @@ describe("fixtures", () => {
     expect(firstBrokenSeq(log.slice(0, -1), run.checkpoint)).toBe(log.length);
     log[3]!.summary = "Something else";
     expect(firstBrokenSeq(log, run.checkpoint)).toBe(4);
+  });
+
+  it("have running totals that never decrease and end at the run row", () => {
+    for (const run of db.runs) {
+      const log = db.events.filter((e) => e.run_id === run.id).sort((a, b) => a.seq - b.seq);
+      const last = log.at(-1)!;
+      expect([last.spend_so_far_cents, last.tokens_so_far], run.number).toEqual([run.model_cents + run.guardrail_cents + run.tool_cents, run.tokens]);
+      for (const [i, e] of log.entries()) {
+        expect(e.spend_so_far_cents).toBeGreaterThanOrEqual(log[i - 1]?.spend_so_far_cents ?? 0);
+        expect(e.tokens_so_far).toBeGreaterThanOrEqual(log[i - 1]?.tokens_so_far ?? 0);
+      }
+    }
+  });
+
+  it("cover the running totals with the hash", () => {
+    const run = db.runs[0]!;
+    for (const key of ["spend_so_far_cents", "tokens_so_far"] as const) {
+      const log = structuredClone(db.events.filter((e) => e.run_id === run.id));
+      log[1]![key] += 1;
+      expect(firstBrokenSeq(log, run.checkpoint), key).toBe(2);
+    }
   });
 
   it("keep money in whole cents", () => {

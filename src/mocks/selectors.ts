@@ -323,7 +323,7 @@ export function policyPreview(db: Dataset, clientId: string, draft: S["PolicyInp
   const today = localDay(now, tz);
   const from = startOfLocalDay(addDays(today, -7), tz);
   const to = startOfLocalDay(today, tz);
-  const verdicts = replay(db.events.filter((e) => e.client_id === clientId && e.created_at >= from && e.created_at < to), draft, tz);
+  const verdicts = replay(db.events.filter((e) => e.client_id === clientId && e.created_at >= from && e.created_at < to), draft, byId(db.clients, clientId).mode, tz);
 
   const byRule = new Map<string, S["PolicyPreview"]["by_rule"][number]>();
   for (const v of verdicts) {

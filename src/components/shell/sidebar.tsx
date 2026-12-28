@@ -4,9 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Session } from "@/api/session";
+import { clientOverviewQuery } from "@/api/clients";
 import { agencyOverviewQuery } from "@/api/shell";
 import { cn } from "@/lib/cn";
 import { findRoute, routesFor, type AppRoute } from "@/lib/routes";
+import { useClientScope } from "@/lib/use-client-scope";
 import { Logo } from "../logo";
 import { UserMenu } from "./user-menu";
 import { WorkspaceSwitcher } from "./workspace-switcher";
@@ -16,7 +18,7 @@ const BADGES = {
   pending_approvals: { label: "waiting for approval", style: "bg-warning/20 text-warning" },
 };
 
-function NavItem({ route, active, count }: { route: AppRoute; active: boolean; count: number | undefined }) {
+function NavItem({ route, active, count, clientName }: { route: AppRoute; active: boolean; count: number | undefined; clientName: string | undefined }) {
   const Icon = route.icon;
   const badge = route.badge && BADGES[route.badge];
   return (
@@ -31,7 +33,11 @@ function NavItem({ route, active, count }: { route: AppRoute; active: boolean; c
         {badge && !!count && (
           <span className={cn("rounded-xl px-2.5 py-0.5 text-xs", badge.style)}>
             {count}
-            <span className="sr-only"> {badge.label}</span>
+            <span className="sr-only">
+              {" "}
+              {badge.label}
+              {clientName && ` at ${clientName}`}
+            </span>
           </span>
         )}
       </Link>
@@ -40,9 +46,14 @@ function NavItem({ route, active, count }: { route: AppRoute; active: boolean; c
 }
 
 export function Sidebar({ session, onSignOut }: { session: Session; onSignOut: () => Promise<void> }) {
-  const current = findRoute(usePathname());
+  const pathname = usePathname();
+  const current = findRoute(pathname);
+  const clientId = useClientScope();
+  const agency = useQuery(agencyOverviewQuery(session.agency.id)).data;
+  // On a page about one client the badges count that client only, never the whole agency.
+  const { client } = useQuery({ ...clientOverviewQuery(clientId ?? ""), enabled: !!clientId }).data ?? {};
   // Without counts there is simply no badge. A wrong number would be worse.
-  const totals = useQuery(agencyOverviewQuery(session.agency.id)).data?.totals;
+  const totals = clientId === null ? agency?.totals : client?.totals;
   const visible = routesFor(session.user.role);
 
   return (
@@ -64,7 +75,7 @@ export function Sidebar({ session, onSignOut }: { session: Session; onSignOut: (
               </h2>
               <ul aria-labelledby={`nav-${group}`} className="space-y-0.5">
                 {items.map((r) => (
-                  <NavItem key={r.path} route={r} active={r.path === current?.path} count={r.badge && totals?.[r.badge]} />
+                  <NavItem key={r.path} route={r} active={r.path === current?.path} count={r.badge && totals?.[r.badge]} clientName={client?.name} />
                 ))}
               </ul>
             </div>

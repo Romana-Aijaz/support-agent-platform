@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HOME, loginPath, safeReturnPath } from "@/lib/return-to";
-import { canOpen, routes, routesFor } from "@/lib/routes";
+import { approvalIdIn, canDecide, canOpen, clientIdIn, findRoute, routes, routesFor, runIdIn, runPath } from "@/lib/routes";
 
 describe("access rules", () => {
   it("shows admins everything", () => {
     expect(routesFor("admin")).toHaveLength(routes.length);
   });
 
-  it("shows approvers five pages", () => {
-    expect(routesFor("approver").map((r) => r.title)).toEqual(["Overview", "Support Inbox", "Approvals", "Activity Logs", "Reports"]);
+  it("shows approvers seven pages", () => {
+    expect(routesFor("approver").map((r) => r.title)).toEqual(["Overview", "Support Inbox", "Agent settings", "Policies & Rules", "Approvals", "Activity Logs", "Reports"]);
   });
 
   it("covers sub-pages, and refuses pages that are not listed", () => {
@@ -17,6 +17,26 @@ describe("access rules", () => {
     expect(canOpen("approver", "/settings/branding")).toBe(false);
     expect(canOpen("admin", "/settings/branding")).toBe(true);
     expect(canOpen("admin", "/approvals-export")).toBe(false);
+  });
+
+  it("lets approvers open one client's page, but not the client list", () => {
+    expect(canOpen("approver", "/clients")).toBe(false);
+    expect(canOpen("approver", "/clients/")).toBe(false);
+    expect(canOpen("approver", "/clients/cl_acme")).toBe(true);
+    expect(canOpen("approver", "/clients/cl_acme/settings")).toBe(false);
+    expect(["/clients/cl_acme", "/clients/a%20b", "/clients/%", "/clients", "/overview"].map(clientIdIn)).toEqual(["cl_acme", "a b", "%", null, null]);
+  });
+
+  it("reads the request from its page, and lets both roles decide", () => {
+    expect(["/approvals/apr_1", "/approvals/apr_1/", "/approvals", "/clients/cl_acme"].map(approvalIdIn)).toEqual(["apr_1", "apr_1", null, null]);
+    expect([canDecide("admin"), canDecide("approver")]).toEqual([true, true]);
+  });
+
+  it("puts a run under Activity Logs, open to both roles", () => {
+    expect(runPath("run_7412")).toBe("/activity-logs/run_7412");
+    expect([runPath("run_7412"), runPath("a b"), "/activity-logs", "/approvals/apr_1"].map(runIdIn)).toEqual(["run_7412", "a b", null, null]);
+    expect([canOpen("admin", runPath("run_7412")), canOpen("approver", runPath("run_7412"))]).toEqual([true, true]);
+    expect(findRoute(runPath("run_7412"))?.title).toBe("Activity Logs");
   });
 
   it("has a page and its own icon for every nav item", () => {

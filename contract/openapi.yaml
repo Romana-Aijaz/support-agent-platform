@@ -829,6 +829,7 @@ paths:
                   denied_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
                   skipped_ids: { type: array, items: { $ref: '#/components/schemas/Id' } }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Invalid' }
   /approvals/{approval_id}:
@@ -873,6 +874,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Approval' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Invalid' }
@@ -1143,7 +1145,10 @@ components:
     ToolRisk: { type: string, enum: [read_only, customer_visible, spends_money] }
     RuleId:
       type: string
-      enum: [refund_over_threshold, daily_refund_cap, low_confidence_reply, reply_review, blocked_tool, disabled_tool, action_limit]
+      description: |
+        `refund_over_threshold`: the amount is over the refund approval limit.
+        `refund_review`: the refund waits because of the client's mode, not because of its amount.
+      enum: [refund_over_threshold, refund_review, daily_refund_cap, low_confidence_reply, reply_review, blocked_tool, disabled_tool, action_limit]
     LogEventKind:
       type: string
       enum: [model_call, tool_call, policy_check, tool_result, approval_requested, human_decision, instruction_ignored, error, run_stopped]
@@ -1599,7 +1604,7 @@ components:
     LogEvent:
       type: object
       additionalProperties: false
-      required: [id, seq, run_id, run_number, client, kind, outcome, tool, rule_id, summary, args, created_at, hash, prev_hash]
+      required: [id, seq, run_id, run_number, client, kind, outcome, tool, rule_id, summary, args, spend_so_far_cents, tokens_so_far, created_at, hash, prev_hash]
       properties:
         id: { $ref: '#/components/schemas/Id' }
         seq: { type: integer, minimum: 1, description: 'Position in the run''s hash chain.' }
@@ -1616,6 +1621,8 @@ components:
           description: Redacted tool arguments. Money keys end in _cents. Never holds a payment token or raw customer email.
           propertyNames: { not: { pattern: token } }
           additionalProperties: { type: [string, integer, boolean] }
+        spend_so_far_cents: { type: integer, minimum: 0, description: 'Running total of the run''s cost when this record was written. Covered by hash. Never decreases; the last record equals the run''s total_cents.' }
+        tokens_so_far: { type: integer, minimum: 0, description: 'Running total of the run''s tokens when this record was written. Covered by hash. Never decreases; the last record equals the run''s tokens.' }
         created_at: { $ref: '#/components/schemas/Timestamp' }
         hash: { type: string }
         prev_hash: { type: [string, 'null'] }

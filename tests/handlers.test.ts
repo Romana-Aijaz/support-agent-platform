@@ -218,7 +218,13 @@ describe("modes and policy", () => {
     // Dec 21-27 holds Grace's $132 and Sarah's $145 refunds for Acme.
     const current = await preview({});
     expect(current).toMatchObject({ from: "2026-12-21T05:00:00.000Z", to: "2026-12-28T05:00:00.000Z", blocked: 0, sent_for_approval: 2 });
+    // Auto with approval: a higher limit changes why the $132 refund waits, not whether it waits.
+    const higher = await preview({ refund_approval_threshold_cents: 14_000 });
+    expect(higher).toMatchObject({ blocked: 0, sent_for_approval: 2 });
+    expect(higher.by_rule.map((r) => [r.rule_id, r.count]).sort()).toEqual([["refund_over_threshold", 1], ["refund_review", 1]]);
+    await setMode(ACME, "auto", true);
     expect(await preview({ refund_approval_threshold_cents: 14_000 })).toMatchObject({ blocked: 0, sent_for_approval: 1 });
+    await setMode(ACME, "auto_with_approval");
     const strict = await preview({ daily_refund_cap_cents: 14_000 });
     expect(strict).toMatchObject({ blocked: 1, sent_for_approval: 1 });
     expect(strict.by_rule.reduce((n, r) => n + r.count, 0)).toBe(strict.blocked + strict.sent_for_approval);

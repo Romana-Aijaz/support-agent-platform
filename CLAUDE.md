@@ -52,7 +52,7 @@ We are building the Next.js frontend against a mock API before the backend exist
 
 ## Design tokens (dark navy system)
 
-Canvas #0B1020, Surface #121830, Border #232B4A, Primary indigo #6386F1 (links, focus rings, accents), Primary strong #4F46E5 (filled buttons with white text, at least 4.5:1), Success #22C55E, Warning #F59E0B, Danger #EF4444 (borders, dots and icons), Danger strong #DC2626 (filled danger buttons with white text), Danger text #F87171 (red text on red-tinted chips and outline buttons). Status chips: Waiting, Approved, Denied, Blocked, Healthy, Stopped, Cancelled, Timed out, Draft, Escalated, Review needed.
+Canvas #0B1020, Surface #121830, Border #232B4A, Primary indigo #6386F1 (links, focus rings, accents), Primary strong #4F46E5 (filled buttons with white text, at least 4.5:1), Success #22C55E, Warning #F59E0B, Danger #EF4444 (borders, dots and icons), Danger strong #DC2626 (filled danger buttons with white text), Danger text #F87171 (red text on red-tinted chips and outline buttons). Status chips: Waiting, Approved, Denied, Blocked, Healthy, Stopped, Cancelled, Timed out, Draft, Escalated, Review needed, and for runs Queued, Running, Waiting for approval, Completed, Failed.
 
 `/design` shows every component in every state. It works in `npm run dev` and in a mock-API build, and is a 404 in a real build. Add new shared components to it.
 

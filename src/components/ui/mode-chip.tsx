@@ -8,7 +8,12 @@ const MODES: Record<Mode, { label: string; style: string }> = {
   auto_with_approval: { label: "Auto with approval", style: "border-primary/50 bg-primary/20 text-fg" },
   auto: { label: "Auto", style: "border-primary bg-primary-strong text-on-primary" },
 };
-export const ALL_MODES = Object.keys(MODES) as Mode[];
+/** From strictest to loosest, as in the contract. */
+export const ALL_MODES = ["suggest_only", "auto_with_approval", "auto"] as const satisfies readonly Mode[];
+
+export const modeLabel = (mode: Mode): string => MODES[mode].label;
+
+export const isLooser = (next: Mode, current: Mode): boolean => ALL_MODES.indexOf(next) > ALL_MODES.indexOf(current);
 
 export function ModeChip({ mode }: { mode: Mode }) {
   const { label, style } = MODES[mode];

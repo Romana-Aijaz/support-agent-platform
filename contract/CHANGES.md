@@ -2,6 +2,50 @@
 
 Newest first. Note every change to `openapi.yaml` here, then run `npm run contract:types`.
 
+## Mode behavior (2026-12-29)
+
+- **Added `refund_review`** to `RuleId`, like `reply_review`.
+
+Behavior the backend must match:
+
+- Emit `refund_review` when a refund waits because of the mode (Auto with approval) rather than its amount. Its `threshold_cents` and `threshold_percent` are null.
+- Emit `refund_over_threshold` only when the amount is over the refund approval limit, in any mode.
+- The rules for each mode are in PLAN.md, "Mode behavior". The stricter of the mode and the policy wins.
+
+## Policies & Rules and Agent settings session (2026-12-29)
+
+No change to `openapi.yaml`.
+
+**Needed later: a version check on the policy.** `PUT /clients/{client_id}/policy` replaces the whole policy, so two admins who save at the same moment can overwrite each other. The app loads the newest policy just before saving and changes only what the person edited, which makes this rare but not impossible. The backend should send an `ETag` with the policy, require `If-Match` on the save, and refuse an old one. That is a contract change, to be made with the backend.
+
+Behavior the backend must match:
+
+- A 422 names each field in `fields`, with a message that can be shown as it is: "Value too high. Maximum allowed is $5,000."
+- `blocked_tools` may hold names that are not agent tools. The app shows and keeps them, but only adds agent tools.
+- The daily refund limit, the replies per day and low-confidence approval are saved but not enforced yet, and both pages say so. Remove those notes (`NotEnforced` and `NOT_ENFORCED_RULES`) when the backend enforces them.
+
+## Run page session (2026-12-29)
+
+- **Added `spend_so_far_cents` and `tokens_so_far`** to `LogEvent`. Both are required integers. They are running totals for the run, because one step often costs less than a cent.
+
+Behavior the backend must match:
+
+- Write both with each record. They are part of what the record's hash covers.
+- Neither ever decreases along a run.
+- The last record's totals must equal the run row: `cost.total_cents` and `tokens`. Cost that arrives after the last record needs a record of its own.
+- The log export carries both.
+
+No route was added. "Stop run" in the design is still Stop agent, which stops the whole client.
+
+## Approvals session (2026-12-29)
+
+- **Added 403 `Forbidden`** to `POST /approvals/{approval_id}/decision` and `POST /approvals/bulk-deny`. Both roles may decide today, so the mock never sends it. It is for a role that may not decide, or an empty `allowed_approvers` list. No new role was added.
+
+Behavior the mock has and the backend must match:
+
+- Approving a refund also sends the draft reply, if the email connection can write. The confirm step says so.
+- `recent_events` holds the newest events without gaps. The app reads the events after a tool call to see that it is waiting, denied or blocked, because the log entry itself never changes.
+
 ## Notes from the login and app shell session (2026-12-29)
 
 No change to `openapi.yaml`. The mock now covers two behaviors the backend must also have:

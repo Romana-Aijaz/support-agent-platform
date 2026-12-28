@@ -13,6 +13,9 @@ export interface LogEventRow {
   rule_id: S["RuleId"] | null;
   summary: string;
   args: Record<string, string | number | boolean>;
+  /** Running totals for the run, up to and including this record. */
+  spend_so_far_cents: number;
+  tokens_so_far: number;
   created_at: string;
   hash: string;
   prev_hash: string | null;
@@ -35,7 +38,7 @@ function checksum(text: string): string {
 
 export function hashEvent(e: EventContent, prevHash: string | null): string {
   return checksum(
-    JSON.stringify([prevHash, e.seq, e.run_id, e.kind, e.outcome, e.tool, e.rule_id, e.summary, e.args, e.created_at]),
+    JSON.stringify([prevHash, e.seq, e.run_id, e.kind, e.outcome, e.tool, e.rule_id, e.summary, e.args, e.spend_so_far_cents, e.tokens_so_far, e.created_at]),
   );
 }
 

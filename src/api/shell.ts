@@ -13,7 +13,9 @@ export const agenciesQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/agencies")),
 });
 
-export const logIntegrityQuery = queryOptions({
-  queryKey: ["log-integrity"],
-  queryFn: () => unwrap(api.GET("/log-integrity")),
-});
+/** For one client, or for every client the user can see. */
+export const logIntegrityQuery = (clientId?: string) =>
+  queryOptions({
+    queryKey: ["log-integrity", clientId ?? null],
+    queryFn: () => unwrap(api.GET("/log-integrity", { params: { query: { client_id: clientId } } })),
+  });

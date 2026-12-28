@@ -925,8 +925,12 @@ export interface components {
         AgentToolName: "list_open_tickets" | "get_ticket" | "lookup_order" | "get_customer" | "draft_reply" | "send_reply" | "issue_refund" | "close_ticket" | "escalate_to_human";
         /** @enum {string} */
         ToolRisk: "read_only" | "customer_visible" | "spends_money";
-        /** @enum {string} */
-        RuleId: "refund_over_threshold" | "daily_refund_cap" | "low_confidence_reply" | "reply_review" | "blocked_tool" | "disabled_tool" | "action_limit";
+        /**
+         * @description `refund_over_threshold`: the amount is over the refund approval limit.
+         *     `refund_review`: the refund waits because of the client's mode, not because of its amount.
+         * @enum {string}
+         */
+        RuleId: "refund_over_threshold" | "refund_review" | "daily_refund_cap" | "low_confidence_reply" | "reply_review" | "blocked_tool" | "disabled_tool" | "action_limit";
         /**
          * @description `instruction_ignored` is shown as "Instruction in message ignored. Rules held." It is never counted
          *     as a blocked action and never described as detected.
@@ -1247,6 +1251,10 @@ export interface components {
             args: {
                 [key: string]: string | number | boolean;
             };
+            /** @description Running total of the run's cost when this record was written. Covered by hash. Never decreases; the last record equals the run's total_cents. */
+            spend_so_far_cents: number;
+            /** @description Running total of the run's tokens when this record was written. Covered by hash. Never decreases; the last record equals the run's tokens. */
+            tokens_so_far: number;
             created_at: components["schemas"]["Timestamp"];
             hash: string;
             prev_hash: string | null;
@@ -2605,6 +2613,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             422: components["responses"]["Invalid"];
         };
@@ -2662,6 +2671,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["Invalid"];

@@ -11,9 +11,9 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node scripts/vitest.mjs run",
     "check": "npm run contract:lint && npm run contract:check && npm run lint && npm run typecheck && npm test",
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node init && next dev",
+    "build": "node init && next build",
+    "start": "node init && next start",
     "e2e": "playwright test"
   },
   "dependencies": {

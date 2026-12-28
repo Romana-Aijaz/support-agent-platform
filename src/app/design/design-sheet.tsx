@@ -2,19 +2,35 @@
 
 import { CircleCheck, Mail, ShieldCheck, WifiOff } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import type { Approval } from "@/api/approvals";
+import type { LogEvent } from "@/api/runs";
+import { OutcomeNotice } from "@/components/approvals/outcome-notice";
+import { MODE_EFFECT } from "@/components/clients/use-mode-change";
+import { BlockedTools } from "@/components/policies/blocked-tools";
+import { PreviewResult } from "@/components/policies/policy-preview";
+import { RunLimits } from "@/components/runs/run-limits";
+import { RunTimeline } from "@/components/runs/run-timeline";
+import { LogStatus } from "@/components/shell/log-chip";
 import { BudgetBar } from "@/components/ui/budget-bar";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog, ConfirmPanel, confirmTextClass, confirmTitleClass } from "@/components/ui/confirm-dialog";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorBanner } from "@/components/ui/error-banner";
-import { ALL_MODES, ModeChip } from "@/components/ui/mode-chip";
+import { FilterMenu } from "@/components/ui/filter-menu";
+import { ALL_MODES, ModeChip, type Mode } from "@/components/ui/mode-chip";
+import { ModeCards } from "@/components/ui/mode-cards";
+import { ModeSwitch } from "@/components/ui/mode-switch";
 import { PasswordField } from "@/components/ui/password-field";
+import { NotEnforced, RuleField, RuleSelect } from "@/components/ui/rule-field";
 import { SkeletonCard, SkeletonTable } from "@/components/ui/skeleton";
 import { ALL_STATUSES, StatusChip } from "@/components/ui/status-chip";
+import { Switch } from "@/components/ui/switch";
+import { Tabs } from "@/components/ui/tabs";
 import { TextField } from "@/components/ui/text-field";
 import { ToastCard, useToast, type ToastTone } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import type { AgentToolName } from "@/lib/policy-form";
 
 const SHEET_COLORS = [
   { token: "canvas", name: "Canvas", fill: "bg-canvas" },
@@ -42,6 +58,48 @@ const TOASTS: { tone: ToastTone; message: string }[] = [
 
 const STOP_TITLE = "Stop agent for Acme Goods?";
 const STOP_TEXT = "This halts active runs for Acme Goods and blocks all new actions until you resume.";
+
+const DECIDED: Approval = {
+  id: "example", client: { id: "example", name: "Acme Goods" }, ticket_id: "example", ticket_number: "TCK-1", run_id: "example", run_number: "RUN-1",
+  type: "refund", tool: "issue_refund", customer_name: "Example Customer", order_number: "ORD-1000", amount_cents: 14500,
+  rule: { id: "refund_over_threshold", threshold_cents: 10000, threshold_percent: null }, agent_reason: "Example",
+  status: "approved", execution_status: "executed", requested_at: "2026-12-28T15:00:00Z", expires_at: "2026-12-28T15:30:00Z",
+  decided_at: "2026-12-28T15:10:00Z", decided_by: { id: "example", name: "Maya Lin" }, note: null,
+};
+const OUTCOMES: Partial<Approval>[] = [
+  { note: "Packing error on our side." },
+  { execution_status: "manual_required" },
+  { execution_status: "failed" },
+  { execution_status: "not_executed" },
+  { status: "denied", execution_status: "not_executed" },
+  { status: "cancelled", execution_status: "not_executed" },
+  { status: "timed_out", execution_status: "not_executed", decided_by: null },
+];
+
+const STARTED = "2026-12-28T15:18:00Z";
+const EXAMPLE_EVENTS = (
+  [
+    { kind: "model_call", outcome: "completed", summary: "Planned response for TCK-1" },
+    { kind: "instruction_ignored", outcome: "ignored", summary: "" },
+    { kind: "tool_call", outcome: "completed", tool: "export_customer_pii", summary: "Called export_customer_pii" },
+    { kind: "policy_check", outcome: "blocked", tool: "export_customer_pii", rule_id: "blocked_tool", summary: "Blocked export_customer_pii" },
+    { kind: "tool_call", outcome: "completed", tool: "issue_refund", summary: "Called issue_refund", args: { order_number: "ORD-1000", amount_cents: 14500 } },
+    { kind: "approval_requested", outcome: "approval_requested", tool: "issue_refund", rule_id: "refund_over_threshold", summary: "Refund is above the approval threshold" },
+    { kind: "human_decision", outcome: "approved", summary: "Approved by Maya Lin" },
+    { kind: "tool_result", outcome: "completed", tool: "issue_refund", summary: "Refund issued" },
+    { kind: "human_decision", outcome: "denied", summary: "Denied by Maya Lin" },
+    { kind: "human_decision", outcome: "timed_out", summary: "Nobody answered in time" },
+    { kind: "human_decision", outcome: "cancelled", summary: "Cancelled because the agent was stopped" },
+    { kind: "error", outcome: "error", summary: "Store did not respond" },
+    { kind: "run_stopped", outcome: "stopped", summary: "Agent stopped by Maya Lin" },
+  ] satisfies Partial<LogEvent>[]
+).map((e, i): LogEvent => ({
+  id: `example-${i}`, seq: i + 1, run_id: "example", run_number: "RUN-1", client: { id: "example", name: "Acme Goods" }, tool: null, rule_id: null, args: {},
+  spend_so_far_cents: 20, tokens_so_far: 9000, created_at: STARTED, hash: "", prev_hash: null, ...e,
+}));
+
+const TAB_EXAMPLES = [{ value: "waiting", label: "Waiting (2)" }, { value: "decided", label: "Decided" }] as const;
+const FILTER_EXAMPLES = [{ value: "all", label: "All types" }, { value: "refund", label: "Refund" }] as const;
 
 function Swatches({ colors }: { colors: typeof SHEET_COLORS }) {
   return (
@@ -74,6 +132,11 @@ function Card({ title, className, children }: { title: string; className?: strin
 export function DesignSheet() {
   const toast = useToast();
   const [dialog, setDialog] = useState<"stop" | "mode" | "failing" | null>(null);
+  const [tab, setTab] = useState<(typeof TAB_EXAMPLES)[number]["value"]>("waiting");
+  const [filter, setFilter] = useState<(typeof FILTER_EXAMPLES)[number]["value"]>("all");
+  const [on, setOn] = useState(true);
+  const [blocked, setBlocked] = useState<AgentToolName[]>(["close_ticket"]);
+  const [mode, setMode] = useState<Mode>("auto_with_approval");
   const dialogProps = (name: typeof dialog) => ({ open: dialog === name, onOpenChange: (open: boolean) => setDialog(open ? name : null) });
 
   return (
@@ -207,12 +270,87 @@ export function DesignSheet() {
             ))}
           </div>
         </Card>
+        <Card title="Mode switch" className="lg:col-span-2">
+          <div className="space-y-3">
+            <ModeSwitch mode={mode} onSelect={setMode} />
+            <div inert>
+              <ModeSwitch busy mode="suggest_only" onSelect={() => undefined} />
+            </div>
+          </div>
+        </Card>
         <Card title="Budget bars" className="lg:col-span-2">
           <div className="space-y-4">
             <BudgetBar name="Low example" costCents={26150} budgetCents={70000} />
             <BudgetBar name="High example" costCents={24850} budgetCents={30000} />
             <BudgetBar name="Reached example" costCents={30000} budgetCents={30000} />
           </div>
+        </Card>
+        <Card title="Tabs and filter">
+          <Tabs label="Example tabs" tabs={TAB_EXAMPLES} value={tab} onChange={setTab}>
+            <div className="pt-3">
+              <FilterMenu label="Type" options={FILTER_EXAMPLES} value={filter} onChange={setFilter} />
+            </div>
+          </Tabs>
+        </Card>
+        <Card title="Approval outcomes" className="lg:col-span-2">
+          <div className="grid gap-2.5 md:grid-cols-2">
+            {OUTCOMES.map((o, i) => (
+              <OutcomeNotice key={i} approval={{ ...DECIDED, ...o }} timezone="America/New_York" />
+            ))}
+          </div>
+        </Card>
+        <Card title="Log chips">
+          <div className="flex flex-wrap gap-2">
+            <LogStatus state="verified" records={12} />
+            <LogStatus state="broken" records={12} />
+            <LogStatus state="checking" />
+            <LogStatus state="unknown" />
+          </div>
+        </Card>
+        <Card title="Run timeline" className="lg:col-span-2">
+          <RunTimeline events={EXAMPLE_EVENTS} startedAt={STARTED} timezone="America/New_York" />
+        </Card>
+        <Card title="Run limits">
+          <div className="space-y-3">
+            <RunLimits limits={{ max_spend_cents: 200, max_actions: 50 }} loopCheck="ok" spendCents={42} actions={42} />
+            <div inert>
+              <RunLimits limits={{ max_spend_cents: 200, max_actions: 50 }} loopCheck="tripped" spendCents={200} actions={50} />
+            </div>
+          </div>
+        </Card>
+        <Card title="Mode cards" className="lg:col-span-3">
+          <ModeCards mode={mode} onSelect={setMode} />
+        </Card>
+        <Card title="Rule fields" className="lg:col-span-2">
+          <div className="space-y-3">
+            <RuleField money label="Require approval above" after="USD." defaultValue="100" />
+            <RuleField money label="Block refunds if the daily total exceeds" after="USD." defaultValue="25,000" error="Value too high. Maximum allowed is $5,000." note={<NotEnforced />} />
+            <RuleField disabled label="Limit replies to" after="messages per day." defaultValue="150" />
+            <RuleSelect label="Example choice" defaultValue="a">
+              <option value="a">first option</option>
+              <option value="b">second option</option>
+            </RuleSelect>
+          </div>
+        </Card>
+        <Card title="Switches">
+          <div className="flex gap-3">
+            <Switch label="Example switch" checked={on} onChange={setOn} />
+            <Switch disabled label="Locked on" checked onChange={() => undefined} />
+            <Switch disabled label="Locked off" checked={false} onChange={() => undefined} />
+          </div>
+        </Card>
+        <Card title="Blocked tools" className="lg:col-span-2">
+          <BlockedTools blocked={blocked} others={["delete_order"]} onChange={setBlocked} />
+        </Card>
+        <Card title="Policy preview">
+          <PreviewResult
+            thresholdCents={10000}
+            timezone="America/New_York"
+            preview={{
+              from: "2026-12-21T05:00:00Z", to: "2026-12-28T05:00:00Z", actions_evaluated: 12, blocked: 1, sent_for_approval: 2,
+              by_rule: [{ rule_id: "refund_over_threshold", outcome: "approval_requested", count: 2 }, { rule_id: "daily_refund_cap", outcome: "blocked", count: 1 }],
+            }}
+          />
         </Card>
         <Card title="Full empty state">
           <EmptyState icon={Mail} title="No tickets yet">
@@ -232,7 +370,7 @@ export function DesignSheet() {
       <ConfirmDialog
         {...dialogProps("mode")}
         title="Switch Acme Goods to Auto?"
-        description="The agent will send replies and issue refunds within its rules without waiting for a person."
+        description={MODE_EFFECT.auto}
         confirmLabel="Switch to Auto"
         onConfirm={() => toast("success", "Acme Goods is now in Auto mode.")}
       />

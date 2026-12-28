@@ -4,12 +4,15 @@ import { addTotals, clientTotals } from "../src/mocks/selectors";
 import { fillSignIn, signInAs } from "./helpers";
 
 const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
-const links = async (page: Page) => (await nav(page).getByRole("link").locator("> span:first-of-type").allTextContents()).map((t) => t.trim());
+const links = async (page: Page) => {
+  await expect(nav(page)).toBeVisible(); // The text below is read once, without waiting.
+  return (await nav(page).getByRole("link").locator("> span:first-of-type").allTextContents()).map((t) => t.trim());
+};
 
-const APPROVER = ["Overview", "Support Inbox", "Approvals", "Activity Logs", "Reports"];
+const APPROVER = ["Overview", "Support Inbox", "Agent settings", "Policies & Rules", "Approvals", "Activity Logs", "Reports"];
 const ADMIN = ["Overview", "Support Inbox", "Agent settings", "Policies & Rules", "Approvals", "Activity Logs", "Reports", "Client Workspaces", "Team Members", "Settings"];
 /** Screens that are no longer placeholders. */
-const BUILT = ["Client Workspaces"];
+const BUILT = ["Agent settings", "Policies & Rules", "Approvals", "Client Workspaces"];
 
 /** Expected badge text, computed from the fixture rows this person may see. */
 async function expectBadges(page: Page, clientIds: string[]) {
@@ -38,7 +41,7 @@ test("an admin sees every page, and every link opens", async ({ page }) => {
 });
 
 for (const person of ["daniel", "sana"] as const) {
-  test(`approver ${person} sees five pages and counts for assigned clients only`, async ({ page }) => {
+  test(`approver ${person} sees seven pages and counts for assigned clients only`, async ({ page }) => {
     await signInAs(page, person);
     expect(await links(page)).toEqual(APPROVER);
     await expect(nav(page).getByText("Management")).toHaveCount(0);
@@ -48,7 +51,7 @@ for (const person of ["daniel", "sana"] as const) {
 
 test("an approver is blocked from admin URLs", async ({ page }) => {
   await signInAs(page, "daniel");
-  for (const path of ["/agent-settings", "/policies", "/clients", "/team", "/settings"]) {
+  for (const path of ["/clients", "/team", "/settings"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1, name: "No access" })).toBeVisible();
     await expect(page.getByText("Nothing to show yet")).toHaveCount(0);

@@ -316,6 +316,22 @@ The frontend is built first against a mock API (MSW) that follows `contract/open
 - A payment token never appears in an argument list, log or screen.
 - Model name comes from config, not hard-coded in the design.
 
+## Mode behavior
+
+The backend policy builder (module 6) must enforce this table. Auto never bypasses a policy rule: the refund approval limit applies in every mode.
+
+| Mode | Replies | Refunds |
+|---|---|---|
+| Suggest only | Drafted. The agent never runs `send_reply`. A person sends them. | The agent never runs `issue_refund`. |
+| Auto with approval | Every reply waits for approval, whatever the send mode says. | Every refund waits for approval, whatever its amount. |
+| Auto | Follow the send mode: never, low confidence or every reply. | Up to the limit go through. Over the limit wait for approval. |
+
+**The stricter of the mode and the policy wins.** The send mode can only add waiting.
+
+A refund over the limit is logged with `refund_over_threshold`. One that waits only because of the mode is logged with `refund_review`.
+
+**The mock does not match in one place:** in Auto with approval its engine lets confident replies through, and six runs in the history sent one without approval (RUN-7385, 7386, 7390, 7392, 7397 and 7403).
+
 ## Number consistency
 
 Every total on every screen is computed from one fixture dataset. Agency totals are the sum of client totals; client views show client-only counts. Use one order ID format, and each order belongs to one customer and one client.
@@ -354,6 +370,75 @@ Every total on every screen is computed from one fixture dataset. Agency totals 
 - Added the shared formatters (`src/lib/format.ts`) and clock (`src/lib/clock.ts`). Use these for all money, counts and "x min ago" text. The mock sets the clock to its own time.
 - Added BudgetBar, ModeChip and an information Dialog to `/design`.
 - "Add client" only says it is coming later. The add-client flow still needs a design.
-- `/clients/[clientId]` is a placeholder until Session 5, and stays admin-only in Session 5.
+- `/clients/[clientId]` was a placeholder until Session 5.
 - **Open option:** let approvers stop an agent, but not resume it. For now both are admin-only, in the contract and the mock.
 - No contract changes.
+
+**2026-12-29: Client overview done (Session 5).**
+
+- `/clients/[clientId]` has the guard status, mode switch, Stop agent and Resume, the client's own totals, the attention list, recent activity and the last run.
+- **Access changed.** This page was going to stay admin-only. Approvers can now read it for clients they are assigned to, without the controls. Any other client is "Client not found" (404). `/clients` stays admin-only, so approvers have no link to a client page until the Overview screen is built.
+- Stop, resume and mode changes are admin-only. The open option above (approvers may stop, not resume) is still open.
+- Resume has a confirm step. It says that cancelled approvals and stopped runs do not come back.
+- If someone else made the mode stricter, a one-click change can get 409 `confirmation_required`. The page then opens the confirm step.
+- On a client's page the sidebar badges count that client only. They go back to the agency's counts on leaving. The log chip moves from the top bar into the page, with that client's record count.
+- "Review" and "View tamper-evident log" link to `/approvals`, `/inbox` and `/activity-logs` with `?client_id=`. Those screens must read that filter when they are built.
+- The attention list shows up to 6 rows, and also has drafts and escalated tickets. The screenshot has approvals and a vendor email, which is not a tool the agent has.
+- `?state=loading` and `?state=error` now come from `src/lib/use-forced-state.ts`. Client Workspaces does not use it yet.
+- Added ModeSwitch to `/design`.
+- No contract changes.
+
+**2026-12-29: Approvals done (Session 6).**
+
+- `/approvals` lists every client's requests, with tabs, filters, search, "Load more" and bulk deny. With `?client_id=` it is that client's queue, and the sidebar, breadcrumb and log chip count that client only.
+- `/approvals/[approvalId]` is the single request. Approve has a confirm step, which says what will really run, from the client's connections. Deny is one click.
+- After a decision the page shows who decided and what was executed. A late decision (409) loads and shows the first one.
+- **Contract change:** 403 on the two decision routes. See `contract/CHANGES.md`. After a 403 the buttons are hidden until the next sign-in or page load.
+- **Label fix.** A tool call shows "Waiting for approval" until it is decided, then the decision. Blocked and failed calls no longer say "Completed". The rule is in `src/lib/event-status.ts`; use it, through `EventList`, for the Activity Logs and run pages.
+- "Review" on the client overview opens the request that was clicked (`&approval_id=`).
+- The queue has Waiting, Decided and Timed out tabs. The screenshot's Drafts belong to the Support Inbox and Blocked to Activity Logs.
+- Also different from the screenshots: no "Edit amount", "Edit draft" or vendor email; Approve is indigo, because white on the green is below 4.5:1; search does not cover rules, because the API does not.
+- `src/lib/redact.ts` hides token-like arguments and masks emails a second time, in case the API misses one.
+- `?state=empty` works on both list views. "Try again" now keeps the other URL parameters.
+- Added Tabs, FilterMenu and the approval outcomes to `/design`.
+- The Decided tab is oldest first, the only order the API offers.
+
+**2026-12-29: Run page done (Session 7).**
+
+- `/activity-logs/[runId]` shows one run: header, event timeline, run limits and Stop agent. `runPath` and `runIdIn` in `src/lib/routes.ts` make and read the address. It has the access and sidebar place of Activity Logs.
+- Links to it: the last run on the client overview, the ticket card on the approval request, and the client's approval queue.
+- **For Session 9:** link tickets to the Support Inbox, and link each ticket there to its run. Until then the ticket number on the run page is plain text.
+- **For Session 10:** "Back to activity logs" goes to `/activity-logs?client_id=`, which is still a placeholder.
+- **Contract change:** `spend_so_far_cents` and `tokens_so_far` on every log event. See `contract/CHANGES.md`. The header's tokens, cost, record count and actions all come from the run's own events (`src/lib/run-totals.ts`).
+- The page asks again every 2 seconds while the run is active. Open details stay open.
+- Sidebar badges count the run's client only, and show nothing until the client is known.
+- Stop agent stops the whole client, so it is on finished runs too. Admin-only. There is no route to stop one run.
+- Different from the screenshot: "Stop agent" with the standard dialog instead of "Stop run"; one ticket instead of "4 tickets"; the run's own record count instead of the agency's 214; and the model, which the screenshot lacks.
+- The matched rule reads "Refund over limit" without the amount, because a log event does not hold the threshold.
+- Added five run statuses to StatusChip, plus Meter, LogStatus, the run timeline and run limits to `/design`.
+- Log summaries now go through `src/lib/redact.ts` in every event list.
+
+**2026-12-29: Policies & Rules and Agent settings done (Session 8).**
+
+- `/policies` and `/agent-settings` show one client, from `?client_id=`. Without it they ask for a client. Both edit parts of the same policy, through `usePolicyForm`.
+- **Access changed.** Both pages were admin-only. Approvers now have them in the sidebar, read-only, for assigned clients. Preview, saving, mode changes and Stop agent stay admin-only. Three existing tests were updated for this: the approver page list in `access.test.ts`, and the approver sidebar and admin-only addresses in `shell.spec.ts`.
+- **Not enforced yet:** the daily refund limit, replies per day and low-confidence approval. The pages and the preview say so. The mock history still shows the daily limit and low confidence acting. Remove the notes when the backend enforces them.
+- Limits are in `src/lib/policy-limits.ts`. A test compares them with `openapi.yaml`. The mock's 422 messages come from there too.
+- Only the 9 agent tools can be blocked or unblocked. Other names on the list are shown as "Also blocked, not agent tools", and are kept.
+- **Overwrites:** a save loads the newest policy first and changes only what the person edited. The backend still needs a version check (`ETag` and `If-Match`), so that two admins cannot overwrite each other. See `contract/CHANGES.md`.
+- Closing or reloading the tab warns about unsaved changes. **Moving to another page inside the app does not warn yet.**
+- The mode logic is now in `use-mode-change.tsx`, shared with the client overview.
+- Different from the screenshots: the client menu is in the page header on both pages, and so is Save on Policies & Rules (Agent settings keeps the bottom bar); a looser mode uses the standard dialog; "Never do (hard blocks)" is "Guidance for the agent", because it is not enforced; no "All rules are enforced before actions run"; no "After customer confirmation".
+- Approval timeout and the low-confidence percentage are in no design. They stay as saved and are not shown.
+- **Decided:** the refund approval limit applies in every mode, Auto included. See "Mode behavior". The confirm step, the mode cards and the tools table say so.
+- Added RuleField, RuleSelect, Switch, ModeCards, the blocked tools list and the preview to `/design`.
+- No contract changes.
+
+**2026-12-29: mode rules decided and applied (after Session 8).**
+
+- The rules are under "Mode behavior". The stricter of the mode and the policy wins.
+- **Contract change:** `refund_review` was added to `RuleId`. See `contract/CHANGES.md`.
+- The mock policy engine now takes the client's mode, and so does the policy preview. In Suggest only, `send_reply` and `issue_refund` count as turned off (`disabled_tool`).
+- RUN-7393 ($35.00) and RUN-7394 ($45.00) now waited and were approved, with `refund_review`. Refund and spend totals did not change.
+- The confirm step, mode cards, tools table and a note under the send mode field say what each mode does.
+- **Still open:** the engine does not yet make every reply wait in Auto with approval, because that changes six more runs. They are listed under "Mode behavior".

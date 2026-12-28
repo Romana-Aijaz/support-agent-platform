@@ -1,7 +1,8 @@
 import { ChevronRight } from "lucide-react";
+import { cn } from "@/lib/cn";
 import { LogChip } from "./log-chip";
 
-export function Topbar({ crumbs }: { crumbs: string[] }) {
+export function Topbar({ crumbs, showLogChip = true }: { crumbs: string[]; showLogChip?: boolean }) {
   return (
     <header className="flex h-topbar shrink-0 items-center justify-between gap-4 border-b border-border px-10">
       <nav aria-label="Breadcrumb">
@@ -9,7 +10,7 @@ export function Topbar({ crumbs }: { crumbs: string[] }) {
           {crumbs.map((crumb, i) => {
             const last = i === crumbs.length - 1;
             return (
-              <li key={crumb} aria-current={last ? "page" : undefined} className={last ? "flex items-center gap-3 text-muted" : "font-medium"}>
+              <li key={i} aria-current={last ? "page" : undefined} className={cn("flex items-center gap-3 whitespace-nowrap", last ? "text-muted" : "font-medium")}>
                 {i > 0 && <ChevronRight aria-hidden className="size-4" />}
                 {crumb}
               </li>
@@ -17,7 +18,7 @@ export function Topbar({ crumbs }: { crumbs: string[] }) {
           })}
         </ol>
       </nav>
-      <LogChip />
+      {showLogChip && <LogChip />}
     </header>
   );
 }

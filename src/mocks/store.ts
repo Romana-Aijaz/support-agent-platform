@@ -84,7 +84,8 @@ export class MockStore {
 
   private log(run: RunRow, event: Pick<LogEventRow, "kind" | "outcome" | "summary"> & Partial<Pick<LogEventRow, "tool" | "args">>): void {
     const seq = run.checkpoint.record_count + 1;
-    const content = { tool: null, rule_id: null, args: {}, ...event, id: `evt_${run.id}_${seq}`, seq, run_id: run.id, client_id: run.client_id, created_at: this.now() };
+    const totals = { spend_so_far_cents: run.model_cents + run.guardrail_cents + run.tool_cents, tokens_so_far: run.tokens };
+    const content = { tool: null, rule_id: null, args: {}, ...event, ...totals, id: `evt_${run.id}_${seq}`, seq, run_id: run.id, client_id: run.client_id, created_at: this.now() };
     const hash = hashEvent(content, run.checkpoint.head_hash);
     this.db.events.push({ ...content, hash, prev_hash: run.checkpoint.head_hash });
     run.checkpoint = { head_hash: hash, record_count: seq };

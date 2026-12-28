@@ -1,30 +1,26 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { sessionQuery } from "@/api/session";
 import { agencyOverviewQuery } from "@/api/shell";
-import { MOCKING } from "@/lib/mocking";
 import { routes, type RoutePath } from "@/lib/routes";
+import { useForcedState } from "@/lib/use-forced-state";
 import { Button } from "./ui/button";
 import { EmptyState } from "./ui/empty-state";
 import { ErrorBanner } from "./ui/error-banner";
 import { SkeletonCard } from "./ui/skeleton";
 
 /** Stands in for a screen until its session. In mock mode, ?state=loading and ?state=error show those states. */
-export function PlaceholderPage({ path, title: ownTitle }: { path: RoutePath; /** For a sub-page of the route. */ title?: string }) {
+export function PlaceholderPage({ path }: { path: RoutePath }) {
   const route = routes.find((r) => r.path === path)!;
-  const { icon } = route;
-  const title = ownTitle ?? route.title;
-  const router = useRouter();
-  const pathname = usePathname();
-  const forced = useSearchParams().get("state");
+  const { icon, title } = route;
+  const { forced, clear } = useForcedState();
   const agencyId = useQuery(sessionQuery).data?.agency.id;
   const query = useQuery({ ...agencyOverviewQuery(agencyId ?? ""), enabled: !!agencyId });
 
   const actual = query.isPending ? "loading" : query.isError ? "error" : "empty";
-  const state = MOCKING && (forced === "loading" || forced === "error") ? forced : actual;
-  const retry = () => (state === actual ? void query.refetch() : router.replace(pathname));
+  const state = forced ?? actual;
+  const retry = () => (state === actual ? void query.refetch() : clear());
 
   return (
     <>
